@@ -1,0 +1,14 @@
+[package]
+name = "seam-uv-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Semantic visibility-aware auto-seam UV unwrapping and hole-nesting atlas packer"
+
+[features]
+default = ["parallel"]
+parallel = ["dep:rayon"]
+
+[dependencies]
+rayon = { version = "1.10", optional = true }
+serde = { version = "1.0", features = ["derive"] }

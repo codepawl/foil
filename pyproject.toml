@@ -1,0 +1,14 @@
+[project]
+name = "seam-uv-bench"
+version = "0.1.0"
+description = "Benchmark harness and visual QA for seam-uv Study 03"
+requires-python = ">=3.13"
+dependencies = [
+    "matplotlib>=3.10",
+    "numpy>=2.2",
+    "pillow>=11.0",
+    "rtree>=1.3",
+    "scipy>=1.15",
+    "trimesh>=4.6",
+    "xatlas>=0.0.9",
+]

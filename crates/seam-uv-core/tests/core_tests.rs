@@ -1,0 +1,280 @@
+use seam_uv_core::{unwrap_and_pack, MeshInput, UnwrapConfig};
+
+fn signed_area_2d(p0: [f64; 2], p1: [f64; 2], p2: [f64; 2]) -> f64 {
+    0.5 * ((p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]))
+}
+
+fn assert_valid_uv_output(mesh: &MeshInput, max_charts: Option<usize>) {
+    let config = UnwrapConfig::default();
+    let (out, stats) = unwrap_and_pack(mesh, &config).expect("unwrap_and_pack should succeed");
+    assert_eq!(out.face_positions.len(), mesh.faces.len());
+    assert_eq!(out.face_uvs.len(), mesh.faces.len());
+    assert!(stats.chart_count >= 1);
+    if let Some(limit) = max_charts {
+        assert!(
+            stats.chart_count <= limit,
+            "expected <= {limit} charts, got {}",
+            stats.chart_count
+        );
+    }
+    for uv in &out.uvs {
+        assert!(uv[0].is_finite() && uv[1].is_finite());
+        assert!(
+            uv[0] >= -1e-6 && uv[0] <= 1.0 + 1e-6 && uv[1] >= -1e-6 && uv[1] <= 1.0 + 1e-6,
+            "UV out of bounds: {uv:?}"
+        );
+    }
+    for tri in &out.face_uvs {
+        let area = signed_area_2d(out.uvs[tri[0]], out.uvs[tri[1]], out.uvs[tri[2]]);
+        assert!(area > 1e-12, "Flipped or zero-area UV triangle: area={area}");
+    }
+}
+
+#[test]
+fn cube_unwraps_cleanly() {
+    let positions = vec![
+        [-1.0, -1.0, -1.0],
+        [1.0, -1.0, -1.0],
+        [1.0, 1.0, -1.0],
+        [-1.0, 1.0, -1.0],
+        [-1.0, -1.0, 1.0],
+        [1.0, -1.0, 1.0],
+        [1.0, 1.0, 1.0],
+        [-1.0, 1.0, 1.0],
+    ];
+    let faces = vec![
+        [0, 2, 1], [0, 3, 2],
+        [4, 5, 6], [4, 6, 7],
+        [0, 1, 5], [0, 5, 4],
+        [2, 3, 7], [2, 7, 6],
+        [0, 4, 7], [0, 7, 3],
+        [1, 2, 6], [1, 6, 5],
+    ];
+    assert_valid_uv_output(
+        &MeshInput {
+            positions,
+            faces,
+            forced_seams: Vec::new(),
+            face_groups: Vec::new(),
+        },
+        Some(6),
+    );
+}
+
+#[test]
+fn torus_genus_1_unwraps_flip_free() {
+    let major_steps = 16usize;
+    let minor_steps = 12usize;
+    let major_r = 0.7;
+    let minor_r = 0.25;
+    let mut positions = Vec::new();
+    for i in 0..major_steps {
+        let theta = 2.0 * std::f64::consts::PI * (i as f64) / (major_steps as f64);
+        for j in 0..minor_steps {
+            let phi = 2.0 * std::f64::consts::PI * (j as f64) / (minor_steps as f64);
+            let radial = major_r + minor_r * phi.cos();
+            positions.push([radial * theta.cos(), radial * theta.sin(), minor_r * phi.sin()]);
+        }
+    }
+    let mut faces = Vec::new();
+    for i in 0..major_steps {
+        let next_i = (i + 1) % major_steps;
+        for j in 0..minor_steps {
+            let next_j = (j + 1) % minor_steps;
+            let v00 = i * minor_steps + j;
+            let v10 = next_i * minor_steps + j;
+            let v11 = next_i * minor_steps + next_j;
+            let v01 = i * minor_steps + next_j;
+            faces.push([v00, v10, v11]);
+            faces.push([v00, v11, v01]);
+        }
+    }
+    assert_valid_uv_output(
+        &MeshInput {
+            positions,
+            faces,
+            forced_seams: Vec::new(),
+            face_groups: Vec::new(),
+        },
+        Some(8),
+    );
+}
+
+#[test]
+fn closed_octahedron_and_non_manifold_fin() {
+    let positions = vec![
+        [1.0, 0.0, 0.0],
+        [-1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, -1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, -1.0],
+        [0.5, 0.9, 0.5], // non-manifold fin apex
+    ];
+    let faces = vec![
+        [0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4],
+        [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5],
+        [0, 2, 6], // non-manifold fin attached to edge (0, 2)
+    ];
+    assert_valid_uv_output(
+        &MeshInput {
+            positions,
+            faces,
+            forced_seams: Vec::new(),
+            face_groups: Vec::new(),
+        },
+        None,
+    );
+}
+
+#[test]
+fn forced_seams_splits_smooth_mesh_along_requested_edges() {
+    // Coplanar 2x2 quad grid (8 triangles, 0 deg dihedral angle everywhere).
+    let mut positions = Vec::new();
+    for row in 0..=2 {
+        for col in 0..=2 {
+            positions.push([col as f64, row as f64, 0.0]);
+        }
+    }
+    let mut faces = Vec::new();
+    for row in 0..2 {
+        for col in 0..2 {
+            let v00 = row * 3 + col;
+            let v10 = row * 3 + col + 1;
+            let v11 = (row + 1) * 3 + col + 1;
+            let v01 = (row + 1) * 3 + col;
+            faces.push([v00, v10, v11]);
+            faces.push([v00, v11, v01]);
+        }
+    }
+    // Force a seam strictly down the middle column x=1: edges (1, 4) and (4, 7).
+    let mesh = MeshInput {
+        positions,
+        faces,
+        forced_seams: vec![[1, 4], [4, 7]],
+        face_groups: Vec::new(),
+    };
+    let (out, stats) =
+        unwrap_and_pack(&mesh, &UnwrapConfig::default()).expect("forced_seams unwrap should succeed");
+    assert!(
+        stats.chart_count >= 2,
+        "expected forced center seam to split plane into >= 2 charts, got {}",
+        stats.chart_count
+    );
+    for tri in &out.face_uvs {
+        let area = signed_area_2d(out.uvs[tri[0]], out.uvs[tri[1]], out.uvs[tri[2]]);
+        assert!(area > 1e-12, "Flipped triangle on forced_seams test: area={area}");
+    }
+}
+
+#[test]
+fn fast_mode_unwraps_flip_free() {
+    let major_steps = 16usize;
+    let minor_steps = 12usize;
+    let major_r = 0.7;
+    let minor_r = 0.25;
+    let mut positions = Vec::new();
+    for i in 0..major_steps {
+        let theta = 2.0 * std::f64::consts::PI * (i as f64) / (major_steps as f64);
+        for j in 0..minor_steps {
+            let phi = 2.0 * std::f64::consts::PI * (j as f64) / (minor_steps as f64);
+            let radial = major_r + minor_r * phi.cos();
+            positions.push([radial * theta.cos(), radial * theta.sin(), minor_r * phi.sin()]);
+        }
+    }
+    let mut faces = Vec::new();
+    for i in 0..major_steps {
+        let next_i = (i + 1) % major_steps;
+        for j in 0..minor_steps {
+            let next_j = (j + 1) % minor_steps;
+            let v00 = i * minor_steps + j;
+            let v10 = next_i * minor_steps + j;
+            let v11 = next_i * minor_steps + next_j;
+            let v01 = i * minor_steps + next_j;
+            faces.push([v00, v10, v11]);
+            faces.push([v00, v11, v01]);
+        }
+    }
+    let mesh = MeshInput {
+        positions,
+        faces,
+        forced_seams: Vec::new(),
+        face_groups: Vec::new(),
+    };
+    let config = UnwrapConfig {
+        fast_mode: true,
+        ..UnwrapConfig::default()
+    };
+    let (out, stats) = unwrap_and_pack(&mesh, &config).expect("fast_mode should succeed");
+    assert!(stats.chart_count >= 1);
+    for uv in &out.uvs {
+        assert!(uv[0].is_finite() && uv[1].is_finite());
+        assert!(uv[0] >= -1e-6 && uv[0] <= 1.0 + 1e-6 && uv[1] >= -1e-6 && uv[1] <= 1.0 + 1e-6);
+    }
+    for tri in &out.face_uvs {
+        let area = signed_area_2d(out.uvs[tri[0]], out.uvs[tri[1]], out.uvs[tri[2]]);
+        assert!(area > 1e-12, "Flipped triangle in fast_mode: area={area}");
+    }
+}
+
+#[test]
+fn face_groups_prevent_quad_diagonal_cuts() {
+    let major_steps = 16usize;
+    let minor_steps = 12usize;
+    let major_r = 0.7;
+    let minor_r = 0.25;
+    let mut positions = Vec::new();
+    for i in 0..major_steps {
+        let theta = 2.0 * std::f64::consts::PI * (i as f64) / (major_steps as f64);
+        for j in 0..minor_steps {
+            let phi = 2.0 * std::f64::consts::PI * (j as f64) / (minor_steps as f64);
+            let radial = major_r + minor_r * phi.cos();
+            positions.push([radial * theta.cos(), radial * theta.sin(), minor_r * phi.sin()]);
+        }
+    }
+    let mut faces = Vec::new();
+    let mut face_groups = Vec::new();
+    let mut quad_id = 0u32;
+    for i in 0..major_steps {
+        let next_i = (i + 1) % major_steps;
+        for j in 0..minor_steps {
+            let next_j = (j + 1) % minor_steps;
+            let v00 = i * minor_steps + j;
+            let v10 = next_i * minor_steps + j;
+            let v11 = next_i * minor_steps + next_j;
+            let v01 = i * minor_steps + next_j;
+            faces.push([v00, v10, v11]);
+            faces.push([v00, v11, v01]);
+            face_groups.push(quad_id);
+            face_groups.push(quad_id);
+            quad_id += 1;
+        }
+    }
+    let mesh = MeshInput {
+        positions,
+        faces: faces.clone(),
+        forced_seams: Vec::new(),
+        face_groups: face_groups.clone(),
+    };
+    let (out, _) = unwrap_and_pack(&mesh, &UnwrapConfig::default())
+        .expect("face_groups unwrap should succeed");
+
+    for tri in &out.face_uvs {
+        let area = signed_area_2d(out.uvs[tri[0]], out.uvs[tri[1]], out.uvs[tri[2]]);
+        assert!(area > 1e-12, "Flipped triangle in face_groups test: area={area}");
+    }
+    for quad_index in 0..(faces.len() / 2) {
+        let tri_a = quad_index * 2;
+        let tri_b = quad_index * 2 + 1;
+        // Shared diagonal vertices are v00 (tri_a[0] vs tri_b[0]) and v11 (tri_a[2] vs tri_b[1]).
+        for (corner_a, corner_b) in [(0, 0), (2, 1)] {
+            let uv_a = out.uvs[out.face_uvs[tri_a][corner_a]];
+            let uv_b = out.uvs[out.face_uvs[tri_b][corner_b]];
+            let dist = ((uv_a[0] - uv_b[0]).powi(2) + (uv_a[1] - uv_b[1]).powi(2)).sqrt();
+            assert!(
+                dist < 1e-6,
+                "Quad {quad_index} diagonal split across UV charts: dist={dist}"
+            );
+        }
+    }
+}

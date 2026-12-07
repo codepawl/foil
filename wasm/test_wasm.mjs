@@ -1,0 +1,213 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { loadSeamUvWasm, loadSeamUvWasmSync } from "./seam-uv.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(HERE, "..");
+const WASM_PATH = resolve(ROOT, "target/wasm32-unknown-unknown/release/seam_uv_wasm.wasm");
+
+function parseObj(objText) {
+  const rawPositions = [];
+  const rawFaces = [];
+  for (const line of objText.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("v ")) {
+      const parts = trimmed.split(/\s+/);
+      rawPositions.push(Number(parts[1]), Number(parts[2]), Number(parts[3]));
+    } else if (trimmed.startsWith("f ")) {
+      const tokens = trimmed
+        .slice(2)
+        .trim()
+        .split(/\s+/)
+        .map((token) => Number.parseInt(token.split("/")[0], 10) - 1);
+      for (let corner = 1; corner + 1 < tokens.length; corner++) {
+        rawFaces.push(tokens[0], tokens[corner], tokens[corner + 1]);
+      }
+    }
+  }
+  return {
+    positions: new Float32Array(rawPositions),
+    faces: new Uint32Array(rawFaces),
+  };
+}
+
+function triangleArea3d(positions, vertexA, vertexB, vertexC) {
+  const ax = positions[vertexA * 3];
+  const ay = positions[vertexA * 3 + 1];
+  const az = positions[vertexA * 3 + 2];
+  const abx = positions[vertexB * 3] - ax;
+  const aby = positions[vertexB * 3 + 1] - ay;
+  const abz = positions[vertexB * 3 + 2] - az;
+  const acx = positions[vertexC * 3] - ax;
+  const acy = positions[vertexC * 3 + 1] - ay;
+  const acz = positions[vertexC * 3 + 2] - az;
+  const crossX = aby * acz - abz * acy;
+  const crossY = abz * acx - abx * acz;
+  const crossZ = abx * acy - aby * acx;
+  return 0.5 * Math.hypot(crossX, crossY, crossZ);
+}
+
+function assertValidUvResult(positions, faces, result, label) {
+  assert.equal(result.faceUvs.length, faces.length);
+  assert.ok(result.uvs.length >= 6);
+  for (let uvCoordIndex = 0; uvCoordIndex < result.uvs.length; uvCoordIndex++) {
+    const value = result.uvs[uvCoordIndex];
+    assert.ok(Number.isFinite(value), `${label}: Non-finite UV coordinate at index ${uvCoordIndex}`);
+    assert.ok(value >= -1e-5 && value <= 1.00001, `${label}: UV coordinate out of [0,1]: ${value}`);
+  }
+
+  let flipped = 0;
+  const faceCount = faces.length / 3;
+  for (let faceIndex = 0; faceIndex < faceCount; faceIndex++) {
+    const posA = faces[faceIndex * 3];
+    const posB = faces[faceIndex * 3 + 1];
+    const posC = faces[faceIndex * 3 + 2];
+    if (triangleArea3d(positions, posA, posB, posC) <= 1e-12) {
+      continue;
+    }
+    const uvA = result.faceUvs[faceIndex * 3];
+    const uvB = result.faceUvs[faceIndex * 3 + 1];
+    const uvC = result.faceUvs[faceIndex * 3 + 2];
+    const u0 = result.uvs[uvA * 2];
+    const v0 = result.uvs[uvA * 2 + 1];
+    const u1 = result.uvs[uvB * 2];
+    const v1 = result.uvs[uvB * 2 + 1];
+    const u2 = result.uvs[uvC * 2];
+    const v2 = result.uvs[uvC * 2 + 1];
+    const signedDoubleArea = (u1 - u0) * (v2 - v0) - (v1 - v0) * (u2 - u0);
+    if (signedDoubleArea <= 0.0) {
+      flipped += 1;
+    }
+  }
+  assert.equal(flipped, 0, `${label} produced ${flipped} flipped triangles in WASM`);
+}
+
+function makeSubdividedTorus(majorSteps, minorSteps) {
+  const majorRadius = 1.0;
+  const minorRadius = 0.35;
+  const positions = new Float32Array(majorSteps * minorSteps * 3);
+  const faces = new Uint32Array(majorSteps * minorSteps * 2 * 3);
+
+  let posOffset = 0;
+  for (let majorIndex = 0; majorIndex < majorSteps; majorIndex++) {
+    const theta = (2.0 * Math.PI * majorIndex) / majorSteps;
+    for (let minorIndex = 0; minorIndex < minorSteps; minorIndex++) {
+      const phi = (2.0 * Math.PI * minorIndex) / minorSteps;
+      const radial = majorRadius + minorRadius * Math.cos(phi);
+      positions[posOffset++] = radial * Math.cos(theta);
+      positions[posOffset++] = radial * Math.sin(theta);
+      positions[posOffset++] = minorRadius * Math.sin(phi);
+    }
+  }
+
+  let faceOffset = 0;
+  for (let majorIndex = 0; majorIndex < majorSteps; majorIndex++) {
+    const nextMajor = (majorIndex + 1) % majorSteps;
+    for (let minorIndex = 0; minorIndex < minorSteps; minorIndex++) {
+      const nextMinor = (minorIndex + 1) % minorSteps;
+      const vert00 = majorIndex * minorSteps + minorIndex;
+      const vert10 = nextMajor * minorSteps + minorIndex;
+      const vert11 = nextMajor * minorSteps + nextMinor;
+      const vert01 = majorIndex * minorSteps + nextMinor;
+      faces[faceOffset++] = vert00;
+      faces[faceOffset++] = vert10;
+      faces[faceOffset++] = vert11;
+      faces[faceOffset++] = vert00;
+      faces[faceOffset++] = vert11;
+      faces[faceOffset++] = vert01;
+    }
+  }
+  return { positions, faces };
+}
+
+test("seam-uv-wasm unwraps spot and fandisk cleanly with 0 flips", async () => {
+  const wasmBytes = await readFile(WASM_PATH);
+  const { unwrapAndPack } = await loadSeamUvWasm(wasmBytes);
+
+  for (const [meshName, maxCharts] of [
+    ["spot", 40],
+    ["fandisk", 25],
+  ]) {
+    const objText = await readFile(resolve(ROOT, `data/meshes/${meshName}.obj`), "utf8");
+    const { positions, faces } = parseObj(objText);
+    const startMs = performance.now();
+    const result = unwrapAndPack({
+      positions,
+      faces,
+      marginPx: 4,
+      resolution: 1024,
+      sdLimit: 4.2,
+    });
+    const elapsedMs = performance.now() - startMs;
+
+    assertValidUvResult(positions, faces, result, meshName);
+    assert.ok(
+      result.stats.chart_count <= maxCharts,
+      `${meshName} produced ${result.stats.chart_count} charts > ${maxCharts}`,
+    );
+
+    console.log(
+      `[WASM] ${meshName}: charts=${result.stats.chart_count}, uvs=${result.uvs.length / 2}, flipped=0, time=${elapsedMs.toFixed(1)}ms`,
+    );
+  }
+});
+
+test("seam-uv-wasm honors forcedSeams and synchronous loading", async () => {
+  const wasmBytes = await readFile(WASM_PATH);
+  const { unwrapAndPack } = loadSeamUvWasmSync(wasmBytes);
+
+  const positions = new Float32Array([
+    0, 0, 0,
+    1, 0, 0,
+    2, 0, 0,
+    0, 1, 0,
+    1, 1, 0,
+    2, 1, 0,
+    0, 2, 0,
+    1, 2, 0,
+    2, 2, 0,
+  ]);
+  const faces = new Uint32Array([
+    0, 1, 4, 0, 4, 3,
+    1, 2, 5, 1, 5, 4,
+    3, 4, 7, 3, 7, 6,
+    4, 5, 8, 4, 8, 7,
+  ]);
+  const forcedSeams = new Uint32Array([1, 4, 4, 7]);
+  const result = unwrapAndPack({ positions, faces, forcedSeams });
+
+  assertValidUvResult(positions, faces, result, "forced-plane");
+  assert.ok(
+    result.stats.chart_count >= 2,
+    `Expected >= 2 charts from forced center seam, got ${result.stats.chart_count}`,
+  );
+});
+
+test("seam-uv-wasm handles 50,000-triangle torus in fast mode with 0 flips", async () => {
+  const wasmBytes = await readFile(WASM_PATH);
+  const { unwrapAndPack } = await loadSeamUvWasm(wasmBytes);
+  // 250 * 100 * 2 = 50,000 triangles, 25,000 vertices.
+  const { positions, faces } = makeSubdividedTorus(250, 100);
+  assert.equal(faces.length / 3, 50000);
+
+  const startMs = performance.now();
+  const result = unwrapAndPack({
+    positions,
+    faces,
+    marginPx: 4,
+    resolution: 1024,
+    sdLimit: 4.2,
+    raysPerEdge: 12,
+    fast: true,
+  });
+  const elapsedMs = performance.now() - startMs;
+
+  assertValidUvResult(positions, faces, result, "torus-50k");
+  console.log(
+    `[WASM 50k fast] tris=50000, charts=${result.stats.chart_count}, uvs=${result.uvs.length / 2}, flipped=0, time=${elapsedMs.toFixed(1)}ms`,
+  );
+});

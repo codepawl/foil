@@ -1,0 +1,13 @@
+target/
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+bench/raycast_helper
+data/cache/
+data/raw/
+data/meshes/*.obj
+data/meshes/*.glb
+out/xatlas/
+out/seam-uv/
+out/qa/

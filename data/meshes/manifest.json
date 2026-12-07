@@ -1,0 +1,134 @@
+{
+  "spot": {
+    "category": "organic",
+    "license": "CC0 (Keenan Crane)",
+    "path": "data/meshes/spot.obj",
+    "verts": 3225,
+    "faces": 5856,
+    "edges": 9072,
+    "boundary_edges": 576,
+    "non_manifold_edges": 0,
+    "euler_char": 9
+  },
+  "suzanne": {
+    "category": "organic",
+    "license": "CC0 (Blender)",
+    "path": "data/meshes/suzanne.obj",
+    "verts": 507,
+    "faces": 968,
+    "edges": 1472,
+    "boundary_edges": 42,
+    "non_manifold_edges": 1,
+    "euler_char": 3
+  },
+  "homer": {
+    "category": "organic",
+    "license": "Academic/Test (common-3d-test-models)",
+    "path": "data/meshes/homer.obj",
+    "verts": 6002,
+    "faces": 12000,
+    "edges": 18000,
+    "boundary_edges": 0,
+    "non_manifold_edges": 0,
+    "euler_char": 2
+  },
+  "ogre": {
+    "category": "organic",
+    "license": "Academic/Test (common-3d-test-models)",
+    "path": "data/meshes/ogre.obj",
+    "verts": 8367,
+    "faces": 19796,
+    "edges": 26614,
+    "boundary_edges": 18,
+    "non_manifold_edges": 2279,
+    "euler_char": 1549
+  },
+  "fandisk": {
+    "category": "cad",
+    "license": "Hoppe / common-3d-test-models",
+    "path": "data/meshes/fandisk.obj",
+    "verts": 6475,
+    "faces": 12946,
+    "edges": 19419,
+    "boundary_edges": 0,
+    "non_manifold_edges": 0,
+    "euler_char": 2
+  },
+  "rocker_arm": {
+    "category": "cad",
+    "license": "Aim@Shape / common-3d-test-models",
+    "path": "data/meshes/rocker_arm.obj",
+    "verts": 9967,
+    "faces": 19934,
+    "edges": 29901,
+    "boundary_edges": 0,
+    "non_manifold_edges": 0,
+    "euler_char": 0
+  },
+  "cad_enclosure": {
+    "category": "cad",
+    "license": "MIT (procedural CodePawl)",
+    "path": "data/meshes/cad_enclosure.obj",
+    "verts": 4086,
+    "faces": 8128,
+    "edges": 12192,
+    "boundary_edges": 0,
+    "non_manifold_edges": 0,
+    "euler_char": 22
+  },
+  "robot_expressive": {
+    "category": "game_asset",
+    "license": "CC0 (Three.js / Crucible fixture)",
+    "path": "data/meshes/robot_expressive.obj",
+    "verts": 7214,
+    "faces": 3237,
+    "edges": 8461,
+    "boundary_edges": 7212,
+    "non_manifold_edges": 1,
+    "euler_char": 1990
+  },
+  "fishing_boat": {
+    "category": "game_asset",
+    "license": "CC0 (Kenney / Crucible fixture)",
+    "path": "data/meshes/fishing_boat.obj",
+    "verts": 972,
+    "faces": 948,
+    "edges": 1833,
+    "boundary_edges": 822,
+    "non_manifold_edges": 0,
+    "euler_char": 87
+  },
+  "sample_model": {
+    "category": "game_asset",
+    "license": "Crucible sample fixture",
+    "path": "data/meshes/sample_model.obj",
+    "verts": 9992,
+    "faces": 11643,
+    "edges": 21362,
+    "boundary_edges": 7795,
+    "non_manifold_edges": 0,
+    "euler_char": 273
+  },
+  "spot_ai_soup": {
+    "category": "ai_soup",
+    "license": "CC0 (perturbed spot)",
+    "path": "data/meshes/spot_ai_soup.obj",
+    "verts": 3243,
+    "faces": 5865,
+    "edges": 9097,
+    "boundary_edges": 614,
+    "non_manifold_edges": 15,
+    "euler_char": 11
+  },
+  "fandisk_noisy_soup": {
+    "category": "ai_soup",
+    "license": "Perturbed fandisk",
+    "path": "data/meshes/fandisk_noisy_soup.obj",
+    "verts": 6475,
+    "faces": 12956,
+    "edges": 19439,
+    "boundary_edges": 20,
+    "non_manifold_edges": 10,
+    "euler_char": -8
+  }
+}
