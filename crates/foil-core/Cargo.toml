@@ -12,3 +12,10 @@ parallel = ["dep:rayon"]
 [dependencies]
 rayon = { version = "1.10", optional = true }
 serde = { version = "1.0", features = ["derive"] }
+
+[dev-dependencies]
+criterion = { package = "codspeed-criterion-compat", version = "6.1" }
+
+[[bench]]
+name = "unwrap"
+harness = false
