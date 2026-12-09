@@ -1,0 +1,50 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+language: en-US
+
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  collapse_walkthrough: true
+  changed_files_summary: false
+  sequence_diagrams: false
+  estimate_code_review_effort: false
+  suggested_labels: false
+  auto_apply_labels: false
+  suggested_reviewers: false
+  in_progress_fortune: false
+  poem: false
+  enable_prompt_for_ai_agents: true
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+  path_filters:
+    - "!**/Cargo.lock"
+    - "!**/uv.lock"
+    - "!**/target/**"
+    - "!**/data/**"
+    - "!**/results/**"
+    - "!**/decisions.tsv"
+  path_instructions:
+    - path: "crates/**"
+      instructions: |
+        Focus on mesh topology invariants (manifoldness, zero triangle flips, seam validity, finite UVs), Rust memory safety, and seed determinism. Skip subjective style nitpicks.
+    - path: "wasm/**"
+      instructions: |
+        Focus on WASM boundary safety, buffer bounds, memory leaks, and deterministic output.
+    - path: "bench/**"
+      instructions: |
+        Flag broken metrics, silent skips, or non-deterministic benchmark runs.
+
+chat:
+  auto_reply: true
+  art: false
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"
+      - "README.md"
