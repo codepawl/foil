@@ -1,12 +1,12 @@
-# Foil
+# foil
 
-`Foil` is a pure-Rust MIT library, CLI, and WebAssembly module for visibility-aware auto-seam placement and atlas packing.
+`foil` is a pure-Rust MIT library, CLI, and WebAssembly module for visibility-aware auto-seam placement and atlas packing.
 
 By [CodePawl](https://codepawl.com).
 
 ## Overview
 
-`Foil` unwraps triangle meshes, quad meshes, and non-manifold triangle soups into non-overlapping `[0, 1]^2` UV atlases.
+`foil` unwraps triangle meshes, quad meshes, and non-manifold triangle soups into non-overlapping `[0, 1]^2` UV atlases.
 
 The pipeline runs in five steps:
 
@@ -20,20 +20,20 @@ All core geometry code in `crates/foil-core` uses `#![forbid(unsafe_code)]`.
 
 ## 12-mesh benchmark against `xatlas 0.0.11`
 
-We measured `Foil` against `xatlas 0.0.11` on a frozen 12-mesh benchmark suite. The suite covers organic meshes (`spot`, `suzanne`, `homer`, `ogre`), CAD parts (`fandisk`, `rocker_arm`, `cad_enclosure`), game assets (`robot_expressive`, `fishing_boat`, `sample_model`), and dirty AI soups (`spot_ai_soup`, `fandisk_noisy_soup`).
+We measured `foil` against `xatlas 0.0.11` on a frozen 12-mesh benchmark suite. The suite covers organic meshes (`spot`, `suzanne`, `homer`, `ogre`), CAD parts (`fandisk`, `rocker_arm`, `cad_enclosure`), game assets (`robot_expressive`, `fishing_boat`, `sample_model`), and dirty AI soups (`spot_ai_soup`, `fandisk_noisy_soup`).
 
 | Method | Charts | Seam Length | Visibility Seam | Crease Align | SD Mean (p95) | Pack Efficiency | Overlap | Flips | Mean Time |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `xatlas 0.0.11` | 599.58 | 44.486 | 0.679 | 79.3% | 2.015 (2.101) | 55.4% | 0.02% | 0 | 604.1 ms |
-| **`Foil v0.6`** | **610.17** | **45.838** | **0.681** | 73.9% | **2.051 (2.298)** | **61.6%** | **0.00%** | **0** | **466.0 ms** |
+| **`foil v0.6`** | **610.17** | **45.838** | **0.681** | 73.9% | **2.051 (2.298)** | **61.6%** | **0.00%** | **0** | **466.0 ms** |
 
 Key per-mesh measurements:
 
-- `spot`: `Foil` drops chart count from `87` to `13` (`65.4%` pack efficiency, `100.0%` crease, `0` flips).
-- `fandisk`: `Foil` reaches `12` charts against `16` (`67.6%` vs `56.8%` pack efficiency, `100.0%` crease).
-- `rocker_arm`: `Foil` packs at `72.7%` vs `53.8%` (`20` vs `47` charts, `1.02 s` vs `3.00 s`).
-- `cad_enclosure`: `Foil` packs at `86.7%` vs `76.8%`.
-- `ogre`: `Foil` cleans `2,279` non-manifold edges with `0` flips and `2.022` mean Symmetric Dirichlet.
+- `spot`: `foil` drops chart count from `87` to `13` (`65.4%` pack efficiency, `100.0%` crease, `0` flips).
+- `fandisk`: `foil` reaches `12` charts against `16` (`67.6%` vs `56.8%` pack efficiency, `100.0%` crease).
+- `rocker_arm`: `foil` packs at `72.7%` vs `53.8%` (`20` vs `47` charts, `1.02 s` vs `3.00 s`).
+- `cad_enclosure`: `foil` packs at `86.7%` vs `76.8%`.
+- `ogre`: `foil` cleans `2,279` non-manifold edges with `0` flips and `2.022` mean Symmetric Dirichlet.
 - Heavy WASM test: a `50,000`-triangle torus runs in `2.62 s` with `23` charts and `0` flips (`fast: true`).
 
 ## Visual comparisons
@@ -87,7 +87,7 @@ Pass `forcedSeams` as flat vertex-index pairs to lock user seams. Pass `faceGrou
 
 1. Sync Python test dependencies: `uv sync`.
 2. Fetch the public test meshes: `uv run python bench/fetch_benchmark.py`.
-3. Run the evaluator against `Foil`: `uv run python bench/run_bench.py --method foil --tag foil_v06`.
+3. Run the evaluator against `foil`: `uv run python bench/run_bench.py --method foil --tag foil_v06`.
 
 The benchmark prints per-mesh metrics and writes JSON results to `results/foil_v06.json`.
 

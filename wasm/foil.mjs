@@ -145,7 +145,7 @@ function bindFoilInstance(instance) {
 }
 
 /**
- * Loads Foil WebAssembly asynchronously from bytes or a compiled WebAssembly.Module.
+ * Loads foil WebAssembly asynchronously from bytes or a compiled WebAssembly.Module.
  */
 export async function loadFoilWasm(wasmSource) {
   if (wasmSource instanceof WebAssembly.Module) {
@@ -158,7 +158,7 @@ export async function loadFoilWasm(wasmSource) {
 }
 
 /**
- * Loads Foil WebAssembly synchronously from bytes or a compiled WebAssembly.Module.
+ * Loads foil WebAssembly synchronously from bytes or a compiled WebAssembly.Module.
  */
 export function loadFoilWasmSync(wasmSource) {
   const module =

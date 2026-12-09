@@ -3,7 +3,7 @@ name = "foil-cli"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "CLI for Foil semantic auto-seam and UV packing"
+description = "CLI for foil semantic auto-seam and UV packing"
 
 [[bin]]
 name = "foil"

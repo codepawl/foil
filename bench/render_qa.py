@@ -128,20 +128,20 @@ def main() -> None:
         for r in json.loads((ROOT / "results" / "xatlas_baseline.json").read_text())["meshes"]
     }
     candidates = [
-        ("foil_v06", "Foil v0.6"),
-        ("seam_uv_v06", "Foil v0.6"),
-        ("seam_uv_v05", "Foil v0.5"),
-        ("seam_uv_v04", "Foil v0.4"),
-        ("seam_uv_v03", "Foil v0.3"),
-        ("seam_uv_v02", "Foil v0.2"),
-        ("seam_uv_v01", "Foil v0.1"),
+        ("foil_v06", "foil v0.6"),
+        ("seam_uv_v06", "foil v0.6"),
+        ("seam_uv_v05", "foil v0.5"),
+        ("seam_uv_v04", "foil v0.4"),
+        ("seam_uv_v03", "foil v0.3"),
+        ("seam_uv_v02", "foil v0.2"),
+        ("seam_uv_v01", "foil v0.1"),
     ]
     default_tag = next(
         (candidate for candidate, _ in candidates if (ROOT / "results" / f"{candidate}.json").exists()),
         "foil_v06",
     )
     tag = args.tag or default_tag
-    label = next((lbl for prefix, lbl in candidates if prefix in tag), f"Foil ({tag})")
+    label = next((lbl for prefix, lbl in candidates if prefix in tag), f"foil ({tag})")
     s_res = {
         r["mesh"]: r
         for r in json.loads((ROOT / "results" / f"{tag}.json").read_text())["meshes"]
