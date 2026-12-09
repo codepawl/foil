@@ -57,7 +57,7 @@ def run_xatlas(input_obj: Path, output_obj: Path) -> float:
     return elapsed_ms
 
 
-def run_seam_uv(input_obj: Path, output_obj: Path, binary: Path) -> float:
+def run_foil(input_obj: Path, output_obj: Path, binary: Path) -> float:
     stats_json = output_obj.with_suffix(".stats.json")
     t0 = time.perf_counter()
     proc = subprocess.run(
@@ -90,16 +90,16 @@ def run_seam_uv(input_obj: Path, output_obj: Path, binary: Path) -> float:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--method", choices=["xatlas", "seam-uv"], required=True)
+    parser.add_argument("--method", choices=["xatlas", "foil"], required=True)
     parser.add_argument("--tag", default=None)
     parser.add_argument(
         "--binary",
-        default=str(ROOT / "target" / "release" / "seam-uv"),
+        default=str(ROOT / "target" / "release" / "foil"),
     )
     args = parser.parse_args()
 
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-    tag = args.tag or ("xatlas_baseline" if args.method == "xatlas" else "seam_uv_v01")
+    tag = args.tag or ("xatlas_baseline" if args.method == "xatlas" else "foil_v06")
     out_mesh_dir = OUT_DIR / args.method
     out_mesh_dir.mkdir(parents=True, exist_ok=True)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -111,7 +111,7 @@ def main() -> None:
         if args.method == "xatlas":
             rt_ms = run_xatlas(in_obj, out_obj)
         else:
-            rt_ms = run_seam_uv(in_obj, out_obj, Path(args.binary))
+            rt_ms = run_foil(in_obj, out_obj, Path(args.binary))
         metrics = evaluate_uv(name, in_obj, out_obj, rt_ms)
         metrics["category"] = info["category"]
         rows.append(metrics)

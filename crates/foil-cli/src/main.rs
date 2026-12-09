@@ -2,8 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use seam_uv_core::mesh::{format_uv_obj, parse_obj_str};
-use seam_uv_core::{unwrap_and_pack, UnwrapConfig};
+use foil_core::mesh::{format_uv_obj, parse_obj_str};
+use foil_core::{unwrap_and_pack, UnwrapConfig};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

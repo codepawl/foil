@@ -1,6 +1,6 @@
 const HEADER_BYTES = 20;
 
-function bindSeamUvInstance(instance) {
+function bindFoilInstance(instance) {
   const exports = instance.exports;
   const textDecoder = new TextDecoder("utf-8");
 
@@ -91,7 +91,7 @@ function bindSeamUvInstance(instance) {
         fast ? 1 : 0,
       );
       if (outputPointer === 0) {
-        throw new Error("seam-uv-wasm returned a null output pointer");
+        throw new Error("foil-wasm returned a null output pointer");
       }
 
       const headerView = new DataView(exports.memory.buffer, outputPointer, HEADER_BYTES);
@@ -145,27 +145,27 @@ function bindSeamUvInstance(instance) {
 }
 
 /**
- * Loads seam-uv WebAssembly asynchronously from bytes or a compiled WebAssembly.Module.
+ * Loads Foil WebAssembly asynchronously from bytes or a compiled WebAssembly.Module.
  */
-export async function loadSeamUvWasm(wasmSource) {
+export async function loadFoilWasm(wasmSource) {
   if (wasmSource instanceof WebAssembly.Module) {
     const instance = await WebAssembly.instantiate(wasmSource, {});
-    return bindSeamUvInstance(instance);
+    return bindFoilInstance(instance);
   }
   const bytes = wasmSource instanceof Uint8Array ? wasmSource : new Uint8Array(wasmSource);
   const compiled = await WebAssembly.instantiate(bytes, {});
-  return bindSeamUvInstance(compiled.instance);
+  return bindFoilInstance(compiled.instance);
 }
 
 /**
- * Loads seam-uv WebAssembly synchronously from bytes or a compiled WebAssembly.Module.
+ * Loads Foil WebAssembly synchronously from bytes or a compiled WebAssembly.Module.
  */
-export function loadSeamUvWasmSync(wasmSource) {
+export function loadFoilWasmSync(wasmSource) {
   const module =
     wasmSource instanceof WebAssembly.Module
       ? wasmSource
       : new WebAssembly.Module(
           wasmSource instanceof Uint8Array ? wasmSource : new Uint8Array(wasmSource),
         );
-  return bindSeamUvInstance(new WebAssembly.Instance(module, {}));
+  return bindFoilInstance(new WebAssembly.Instance(module, {}));
 }

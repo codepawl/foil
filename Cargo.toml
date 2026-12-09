@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/seam-uv-core",
-    "crates/seam-uv-cli",
-    "crates/seam-uv-wasm",
+    "crates/foil-core",
+    "crates/foil-cli",
+    "crates/foil-wasm",
 ]
 
 [profile.release]

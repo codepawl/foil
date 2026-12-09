@@ -1,9 +1,9 @@
 [package]
-name = "seam-uv-core"
+name = "foil-core"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Semantic visibility-aware auto-seam UV unwrapping and hole-nesting atlas packer"
+description = "Foil: semantic visibility-aware auto-seam UV unwrapping and hole-nesting atlas packer"
 
 [features]
 default = ["parallel"]

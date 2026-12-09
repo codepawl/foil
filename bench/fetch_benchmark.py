@@ -48,7 +48,7 @@ def download_file(url: str, dest: Path) -> None:
     if dest.exists() and dest.stat().st_size > 0:
         return
     dest.parent.mkdir(parents=True, exist_ok=True)
-    request = urllib.request.Request(url, headers={"User-Agent": "seam-uv-bench/0.1"})
+    request = urllib.request.Request(url, headers={"User-Agent": "foil-bench/0.1"})
     with urllib.request.urlopen(request, timeout=30) as resp:
         dest.write_bytes(resp.read())
 

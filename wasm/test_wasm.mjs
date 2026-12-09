@@ -4,11 +4,11 @@ import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { loadSeamUvWasm, loadSeamUvWasmSync } from "./seam-uv.mjs";
+import { loadFoilWasm, loadFoilWasmSync } from "./foil.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
-const WASM_PATH = resolve(ROOT, "target/wasm32-unknown-unknown/release/seam_uv_wasm.wasm");
+const WASM_PATH = resolve(ROOT, "target/wasm32-unknown-unknown/release/foil_wasm.wasm");
 
 function parseObj(objText) {
   const rawPositions = [];
@@ -124,9 +124,9 @@ function makeSubdividedTorus(majorSteps, minorSteps) {
   return { positions, faces };
 }
 
-test("seam-uv-wasm unwraps spot and fandisk cleanly with 0 flips", async () => {
+test("foil-wasm unwraps spot and fandisk cleanly with 0 flips", async () => {
   const wasmBytes = await readFile(WASM_PATH);
-  const { unwrapAndPack } = await loadSeamUvWasm(wasmBytes);
+  const { unwrapAndPack } = await loadFoilWasm(wasmBytes);
 
   for (const [meshName, maxCharts] of [
     ["spot", 40],
@@ -156,9 +156,9 @@ test("seam-uv-wasm unwraps spot and fandisk cleanly with 0 flips", async () => {
   }
 });
 
-test("seam-uv-wasm honors forcedSeams and synchronous loading", async () => {
+test("foil-wasm honors forcedSeams and synchronous loading", async () => {
   const wasmBytes = await readFile(WASM_PATH);
-  const { unwrapAndPack } = loadSeamUvWasmSync(wasmBytes);
+  const { unwrapAndPack } = loadFoilWasmSync(wasmBytes);
 
   const positions = new Float32Array([
     0, 0, 0,
@@ -187,9 +187,9 @@ test("seam-uv-wasm honors forcedSeams and synchronous loading", async () => {
   );
 });
 
-test("seam-uv-wasm handles 50,000-triangle torus in fast mode with 0 flips", async () => {
+test("foil-wasm handles 50,000-triangle torus in fast mode with 0 flips", async () => {
   const wasmBytes = await readFile(WASM_PATH);
-  const { unwrapAndPack } = await loadSeamUvWasm(wasmBytes);
+  const { unwrapAndPack } = await loadFoilWasm(wasmBytes);
   // 250 * 100 * 2 = 50,000 triangles, 25,000 vertices.
   const { positions, faces } = makeSubdividedTorus(250, 100);
   assert.equal(faces.length / 3, 50000);

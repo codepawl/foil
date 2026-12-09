@@ -1,7 +1,7 @@
 use std::alloc::{alloc, dealloc, Layout};
 use std::slice;
 
-use seam_uv_core::{unwrap_and_pack, MeshInput, UnwrapConfig};
+use foil_core::{unwrap_and_pack, MeshInput, UnwrapConfig};
 
 const HEADER_BYTES: usize = 20;
 

@@ -1,7 +1,7 @@
 [project]
-name = "seam-uv-bench"
+name = "foil-bench"
 version = "0.1.0"
-description = "Benchmark harness and visual QA for seam-uv Study 03"
+description = "Benchmark harness and visual QA for Foil"
 requires-python = ">=3.13"
 dependencies = [
     "matplotlib>=3.10",

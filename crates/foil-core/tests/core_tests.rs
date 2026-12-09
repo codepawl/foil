@@ -1,4 +1,4 @@
-use seam_uv_core::{unwrap_and_pack, MeshInput, UnwrapConfig};
+use foil_core::{unwrap_and_pack, MeshInput, UnwrapConfig};
 
 fn signed_area_2d(p0: [f64; 2], p1: [f64; 2], p2: [f64; 2]) -> f64 {
     0.5 * ((p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]))

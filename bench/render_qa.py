@@ -127,31 +127,21 @@ def main() -> None:
         r["mesh"]: r
         for r in json.loads((ROOT / "results" / "xatlas_baseline.json").read_text())["meshes"]
     }
-    v05_path = ROOT / "results" / "seam_uv_v05.json"
-    v04_path = ROOT / "results" / "seam_uv_v04.json"
-    v03_path = ROOT / "results" / "seam_uv_v03.json"
-    v02_path = ROOT / "results" / "seam_uv_v02.json"
-    if v05_path.exists():
-        default_tag = "seam_uv_v05"
-    elif v04_path.exists():
-        default_tag = "seam_uv_v04"
-    elif v03_path.exists():
-        default_tag = "seam_uv_v03"
-    elif v02_path.exists():
-        default_tag = "seam_uv_v02"
-    else:
-        default_tag = "seam_uv_v01"
+    candidates = [
+        ("foil_v06", "Foil v0.6"),
+        ("seam_uv_v06", "Foil v0.6"),
+        ("seam_uv_v05", "Foil v0.5"),
+        ("seam_uv_v04", "Foil v0.4"),
+        ("seam_uv_v03", "Foil v0.3"),
+        ("seam_uv_v02", "Foil v0.2"),
+        ("seam_uv_v01", "Foil v0.1"),
+    ]
+    default_tag = next(
+        (candidate for candidate, _ in candidates if (ROOT / "results" / f"{candidate}.json").exists()),
+        "foil_v06",
+    )
     tag = args.tag or default_tag
-    if "v05" in tag:
-        label = "seam-uv v0.5"
-    elif "v04" in tag:
-        label = "seam-uv v0.4"
-    elif "v03" in tag:
-        label = "seam-uv v0.3"
-    elif "v02" in tag:
-        label = "seam-uv v0.2"
-    else:
-        label = "seam-uv v0.1"
+    label = next((lbl for prefix, lbl in candidates if prefix in tag), f"Foil ({tag})")
     s_res = {
         r["mesh"]: r
         for r in json.loads((ROOT / "results" / f"{tag}.json").read_text())["meshes"]
@@ -159,7 +149,9 @@ def main() -> None:
 
     for name in manifest:
         x_obj = ROOT / "out" / "xatlas" / f"{name}.obj"
-        s_obj = ROOT / "out" / "seam-uv" / f"{name}.obj"
+        s_obj = ROOT / "out" / "foil" / f"{name}.obj"
+        if not s_obj.exists():
+            s_obj = ROOT / "out" / "seam-uv" / f"{name}.obj"
         if not (x_obj.exists() and s_obj.exists()):
             continue
         fig = plt.figure(figsize=(11, 10), facecolor="#111216", dpi=150)
