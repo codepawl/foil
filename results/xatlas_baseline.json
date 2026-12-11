@@ -13,11 +13,11 @@
       "angle_dist_mean": 1.0054648587915975,
       "texel_density_cv": 0.0423604769742565,
       "chart_count": 87,
-      "seam_length_norm": 22.17919373019211,
-      "vis_weighted_seam": 0.8623580612362648,
-      "crease_aligned_pct": 66.7913744047045,
+      "seam_length_norm": 16.75074806384095,
+      "vis_weighted_seam": 0.8857235341871991,
+      "crease_aligned_pct": 39.12125630560636,
       "pack_efficiency": 0.5774946298479999,
-      "runtime_ms": 502.86749994847924,
+      "runtime_ms": 203.11379106715322,
       "category": "organic"
     },
     {
@@ -35,7 +35,7 @@
       "vis_weighted_seam": 0.6968377609858389,
       "crease_aligned_pct": 93.57184969688376,
       "pack_efficiency": 0.6053960212139999,
-      "runtime_ms": 54.66541601344943,
+      "runtime_ms": 43.14612504094839,
       "category": "organic"
     },
     {
@@ -53,7 +53,7 @@
       "vis_weighted_seam": 0.8502987012466406,
       "crease_aligned_pct": 20.70650691888653,
       "pack_efficiency": 0.5455862159265,
-      "runtime_ms": 789.7302500205114,
+      "runtime_ms": 489.4305421039462,
       "category": "organic"
     },
     {
@@ -71,7 +71,7 @@
       "vis_weighted_seam": 0.5326761734994035,
       "crease_aligned_pct": 75.92236507521008,
       "pack_efficiency": 0.382596496369,
-      "runtime_ms": 817.6767498953268,
+      "runtime_ms": 821.3880001567304,
       "category": "organic"
     },
     {
@@ -89,7 +89,7 @@
       "vis_weighted_seam": 0.945792784060104,
       "crease_aligned_pct": 85.62172733085481,
       "pack_efficiency": 0.56833912704,
-      "runtime_ms": 130.9285000897944,
+      "runtime_ms": 127.49483296647668,
       "category": "cad"
     },
     {
@@ -107,7 +107,7 @@
       "vis_weighted_seam": 0.8759211908587988,
       "crease_aligned_pct": 37.92843112340323,
       "pack_efficiency": 0.538291658024,
-      "runtime_ms": 2995.968749979511,
+      "runtime_ms": 2725.5130829289556,
       "category": "cad"
     },
     {
@@ -125,7 +125,7 @@
       "vis_weighted_seam": 0.525600725703793,
       "crease_aligned_pct": 92.44799415595168,
       "pack_efficiency": 0.768105297909,
-      "runtime_ms": 35.782875027507544,
+      "runtime_ms": 30.888249864801764,
       "category": "cad"
     },
     {
@@ -139,11 +139,11 @@
       "angle_dist_mean": 1.0043513780858233,
       "texel_density_cv": 0.021698486994869266,
       "chart_count": 1991,
-      "seam_length_norm": 149.21044759098524,
-      "vis_weighted_seam": 0.5685339689012541,
-      "crease_aligned_pct": 100.0,
+      "seam_length_norm": 75.28554130738148,
+      "vis_weighted_seam": 0.5875987575693623,
+      "crease_aligned_pct": 58.62199234310594,
       "pack_efficiency": 0.49840884359449994,
-      "runtime_ms": 67.78579205274582,
+      "runtime_ms": 65.07279188372195,
       "category": "game_asset"
     },
     {
@@ -157,11 +157,11 @@
       "angle_dist_mean": 1.0024531856836938,
       "texel_density_cv": 0.012910781311185344,
       "chart_count": 90,
-      "seam_length_norm": 40.645167407486724,
-      "vis_weighted_seam": 0.7025004557684102,
-      "crease_aligned_pct": 99.42552594187569,
+      "seam_length_norm": 20.651467275053662,
+      "vis_weighted_seam": 0.7026980917701329,
+      "crease_aligned_pct": 91.84101660995631,
       "pack_efficiency": 0.6176545352910001,
-      "runtime_ms": 37.207583081908524,
+      "runtime_ms": 31.795208109542727,
       "category": "game_asset"
     },
     {
@@ -175,11 +175,11 @@
       "angle_dist_mean": 1.001649928321113,
       "texel_density_cv": 0.028509923933630305,
       "chart_count": 770,
-      "seam_length_norm": 96.4420549213818,
-      "vis_weighted_seam": 0.4841575204647984,
-      "crease_aligned_pct": 95.83314151519765,
+      "seam_length_norm": 57.2153723037792,
+      "vis_weighted_seam": 0.4736562946089029,
+      "crease_aligned_pct": 87.94180735034188,
       "pack_efficiency": 0.509068663352,
-      "runtime_ms": 94.38458306249231,
+      "runtime_ms": 79.00004088878632,
       "category": "game_asset"
     },
     {
@@ -197,7 +197,7 @@
       "vis_weighted_seam": 0.656787970288634,
       "crease_aligned_pct": 86.66707001844827,
       "pack_efficiency": 0.5699358780755,
-      "runtime_ms": 147.96054200269282,
+      "runtime_ms": 91.24533389694989,
       "category": "ai_soup"
     },
     {
@@ -215,21 +215,21 @@
       "vis_weighted_seam": 0.45048568483778506,
       "crease_aligned_pct": 96.96147375029567,
       "pack_efficiency": 0.4658917157225001,
-      "runtime_ms": 1573.6974170431495,
+      "runtime_ms": 939.0525000635535,
       "category": "ai_soup"
     }
   ],
   "mean": {
     "chart_count": 599.5833333333334,
-    "seam_length_norm": 44.486023257494594,
-    "vis_weighted_seam": 0.679329249820977,
-    "crease_aligned_pct": 79.32312166097599,
+    "seam_length_norm": 32.93821203249537,
+    "vis_weighted_seam": 0.6820064724680496,
+    "crease_aligned_pct": 72.2794575565787,
     "sym_dirichlet_mean": 2.015275643931702,
     "sym_dirichlet_p95": 2.100906911968803,
     "texel_density_cv": 0.041829550030948785,
     "pack_efficiency": 0.5538974235305,
     "overlap_pct": 0.02241613453021153,
     "flipped_tris": 0.0,
-    "runtime_ms": 604.0546631847974
+    "runtime_ms": 470.5950415809639
   }
 }

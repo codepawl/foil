@@ -61,15 +61,27 @@ def fibonacci_hemisphere(n_rays: int = 24) -> np.ndarray:
     return np.stack([r * np.cos(phi), r * np.sin(phi), z], axis=1)
 
 
+def first_vertex_at_each_place(verts: np.ndarray) -> np.ndarray:
+    """For each vertex, the index of the first vertex with exactly the same position.
+
+    Exporters repeat a vertex for each normal or UV. Both unwrappers treat the repeats as one
+    vertex, so the chart and seam metrics must do the same or they count a seam that is not there.
+    """
+    _, first_index, inverse = np.unique(verts + 0.0, axis=0, return_index=True, return_inverse=True)
+    return first_index[inverse.reshape(-1)].astype(np.int64)
+
+
 def compute_or_load_mesh_edge_cache(mesh_name: str, input_obj: Path) -> dict[str, np.ndarray]:
     """Deterministic 24-ray edge visibility + geometric dihedral angles cached per input mesh."""
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cache_path = CACHE_DIR / f"{mesh_name}_edge_cache.npz"
+    cache_path = CACHE_DIR / f"{mesh_name}_edge_cache_welded.npz"
     if cache_path.exists():
         data = np.load(cache_path)
         return {k: data[k] for k in data.files}
 
     verts, faces, _, _ = parse_uv_obj(input_obj)
+    first_vertex = first_vertex_at_each_place(verts)
+    faces = first_vertex[faces]
 
     p0 = verts[faces[:, 0]]
     p1 = verts[faces[:, 1]]
@@ -159,6 +171,7 @@ def compute_or_load_mesh_edge_cache(mesh_name: str, input_obj: Path) -> dict[str
 
     np.savez(
         cache_path,
+        first_vertex=first_vertex,
         edges=edges_arr,
         edge_lengths=edge_lengths,
         signed_dihedral=signed_dihedral,
@@ -166,6 +179,7 @@ def compute_or_load_mesh_edge_cache(mesh_name: str, input_obj: Path) -> dict[str
         edge_visibility=vis,
     )
     return {
+        "first_vertex": first_vertex,
         "edges": edges_arr,
         "edge_lengths": edge_lengths,
         "signed_dihedral": signed_dihedral,
@@ -300,6 +314,12 @@ def evaluate_uv(mesh_name: str, input_obj: Path, uv_obj: Path, runtime_ms: float
     u2 = q2 - q0
     signed_area_2d = 0.5 * (u1[:, 0] * u2[:, 1] - u1[:, 1] * u2[:, 0])
 
+    edge_cache = compute_or_load_mesh_edge_cache(mesh_name, input_obj)
+    first_vertex = edge_cache["first_vertex"]
+    if len(first_vertex) != len(verts):
+        raise ValueError(f"{mesh_name}: the UV file has {len(verts)} vertices and the input has {len(first_vertex)}")
+    faces_v = first_vertex[faces_v]
+
     chart_ids = compute_chart_ids(faces_v, faces_vt)
     chart_count = int(chart_ids.max() + 1) if len(chart_ids) > 0 else 0
 
@@ -361,7 +381,6 @@ def evaluate_uv(mesh_name: str, input_obj: Path, uv_obj: Path, runtime_ms: float
     texel_density_cv = float(np.sqrt(d_var) / max(d_mean, 1e-12))
 
     # Seam analysis against cached 3D geometry & 24-ray visibility
-    edge_cache = compute_or_load_mesh_edge_cache(mesh_name, input_obj)
     uv_edge_pairs: dict[tuple[int, int], set[tuple[int, int]]] = defaultdict(set)
     uv_edge_counts: dict[tuple[int, int], int] = defaultdict(int)
     for fi in range(len(faces_v)):
