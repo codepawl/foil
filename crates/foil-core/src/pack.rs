@@ -207,8 +207,11 @@ pub fn pack_charts(
             .unwrap_or(Ordering::Equal)
     });
 
-    // Exact half-margin on 1024x1024 board: adjacent islands have `2 + 2 = 4px` exact gutter.
-    let half_margin = config.margin_px.div_ceil(2).clamp(1, 8);
+    // The board is always 1024 cells wide. `margin_px` is given in texels of `config.resolution`,
+    // so convert it to board cells first: a 4px gutter on a 512px map needs 8 board cells.
+    // At the default 1024 this is the exact half-margin: `2 + 2 = 4px` between islands.
+    let margin_cells = (config.margin_px * GRID_SIZE).div_ceil(config.resolution.max(1));
+    let half_margin = margin_cells.div_ceil(2).clamp(1, 8);
 
     let theoretical_max_scale = (0.95 / total_area_2d.max(1e-12)).sqrt();
     let initial_probe = 0.78 * theoretical_max_scale;
@@ -281,6 +284,15 @@ pub fn pack_charts(
         }
     }
 
+    // No scale fits when there are more charts than the board has room for, or when a chart has
+    // no area to size it by. Fall back to one grid cell per chart so the result is still valid.
+    if best_placements.len() != charts.len() {
+        let (grid_scale, grid_placements) =
+            grid_fallback_placements(&charts, &base_rotations, &mut rotated_scratch);
+        best_scale = grid_scale;
+        best_placements = grid_placements;
+    }
+
     let mut placement_by_chart: Vec<Option<&PlacedChart>> = vec![None; charts.len()];
     for placed in &best_placements {
         placement_by_chart[placed.chart_index] = Some(placed);
@@ -290,7 +302,9 @@ pub fn pack_charts(
     let mut out_face_uvs: Vec<[usize; 3]> = vec![[0, 0, 0]; mesh.original_faces.len()];
 
     for (chart_index, chart) in charts.iter().enumerate() {
-        let placed = placement_by_chart[chart_index].unwrap();
+        let Some(placed) = placement_by_chart[chart_index] else {
+            continue;
+        };
         let uv_offset = out_uvs.len();
         let cos_a = placed.rotation_rad.cos();
         let sin_a = placed.rotation_rad.sin();
@@ -327,6 +341,52 @@ pub fn pack_charts(
         },
         total_packed_area,
     )
+}
+
+/// Lays charts out one per cell of a square grid, all at one shared scale.
+///
+/// Used only when the search finds no scale that fits. It wastes space but never overlaps and
+/// never fails, which matters more for inputs like tens of thousands of loose triangles.
+fn grid_fallback_placements(
+    charts: &[ParameterizedChart],
+    base_rotations: &[f64],
+    rotated_scratch: &mut Vec<[f64; 2]>,
+) -> (f64, Vec<PlacedChart>) {
+    let columns = (charts.len() as f64).sqrt().ceil().max(1.0) as usize;
+    let cell_size = 1.0 / columns as f64;
+    let cell_padding = 0.1 * cell_size;
+
+    let mut largest_extent = 0.0f64;
+    for (chart, &rotation) in charts.iter().zip(base_rotations.iter()) {
+        let (min_x, min_y, max_x, max_y) =
+            rotate_and_scale_uvs_into(&chart.uvs, rotation, 1.0, rotated_scratch);
+        let extent = (max_x - min_x).max(max_y - min_y);
+        if extent.is_finite() {
+            largest_extent = largest_extent.max(extent);
+        }
+    }
+    let scale = if largest_extent > 1e-12 {
+        (cell_size - 2.0 * cell_padding) / largest_extent
+    } else {
+        1.0
+    };
+
+    let mut placements = Vec::with_capacity(charts.len());
+    for (chart_index, (chart, &rotation)) in charts.iter().zip(base_rotations.iter()).enumerate() {
+        let (min_x, min_y, _, _) =
+            rotate_and_scale_uvs_into(&chart.uvs, rotation, scale, rotated_scratch);
+        let column = chart_index % columns;
+        let row = chart_index / columns;
+        placements.push(PlacedChart {
+            chart_index,
+            rotation_rad: rotation,
+            min_x: if min_x.is_finite() { min_x } else { 0.0 },
+            min_y: if min_y.is_finite() { min_y } else { 0.0 },
+            offset_u: column as f64 * cell_size + cell_padding,
+            offset_v: row as f64 * cell_size + cell_padding,
+        });
+    }
+    (scale, placements)
 }
 
 const ANGLES_8: [f64; 8] = [

@@ -278,3 +278,106 @@ fn face_groups_prevent_quad_diagonal_cuts() {
         }
     }
 }
+
+fn cube_mesh() -> MeshInput {
+    MeshInput {
+        positions: vec![
+            [-1.0, -1.0, -1.0],
+            [1.0, -1.0, -1.0],
+            [1.0, 1.0, -1.0],
+            [-1.0, 1.0, -1.0],
+            [-1.0, -1.0, 1.0],
+            [1.0, -1.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [-1.0, 1.0, 1.0],
+        ],
+        faces: vec![
+            [0, 2, 1], [0, 3, 2],
+            [4, 5, 6], [4, 6, 7],
+            [0, 1, 5], [0, 5, 4],
+            [2, 3, 7], [2, 7, 6],
+            [0, 4, 7], [0, 7, 3],
+            [1, 2, 6], [1, 6, 5],
+        ],
+        forced_seams: Vec::new(),
+        face_groups: Vec::new(),
+    }
+}
+
+fn assert_uvs_finite_and_in_unit_square(uvs: &[[f64; 2]]) {
+    for uv in uvs {
+        assert!(uv[0].is_finite() && uv[1].is_finite(), "non-finite UV: {uv:?}");
+        assert!(
+            uv[0] >= -1e-6 && uv[0] <= 1.0 + 1e-6 && uv[1] >= -1e-6 && uv[1] <= 1.0 + 1e-6,
+            "UV out of bounds: {uv:?}"
+        );
+    }
+}
+
+#[test]
+fn non_finite_vertex_is_rejected_with_its_index() {
+    for bad_coordinate in [f64::NAN, f64::INFINITY] {
+        let mut mesh = cube_mesh();
+        mesh.positions[5][1] = bad_coordinate;
+        let error = unwrap_and_pack(&mesh, &UnwrapConfig::default()).unwrap_err();
+        assert!(error.contains("Vertex 5"), "unexpected message: {error}");
+    }
+}
+
+#[test]
+fn out_of_range_indices_are_rejected() {
+    let mut bad_face = cube_mesh();
+    bad_face.faces[3] = [4, 6, 8];
+    let error = unwrap_and_pack(&bad_face, &UnwrapConfig::default()).unwrap_err();
+    assert!(error.contains("Face 3"), "unexpected message: {error}");
+
+    let mut bad_seam = cube_mesh();
+    bad_seam.forced_seams = vec![[0, 1], [2, 99]];
+    let error = unwrap_and_pack(&bad_seam, &UnwrapConfig::default()).unwrap_err();
+    assert!(error.contains("Forced seam 1"), "unexpected message: {error}");
+}
+
+#[test]
+fn zero_area_faces_do_not_panic() {
+    let mesh = MeshInput {
+        positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [3.0, 0.0, 0.0]],
+        faces: vec![[0, 1, 2], [1, 2, 3]],
+        forced_seams: Vec::new(),
+        face_groups: Vec::new(),
+    };
+    let (out, _) = unwrap_and_pack(&mesh, &UnwrapConfig::default())
+        .expect("collinear faces should still return");
+    assert_eq!(out.face_uvs.len(), 2);
+    assert_uvs_finite_and_in_unit_square(&out.uvs);
+}
+
+#[test]
+fn gutter_too_wide_to_pack_falls_back_to_a_grid() {
+    let config = UnwrapConfig {
+        margin_px: 600,
+        ..UnwrapConfig::default()
+    };
+    let (out, stats) = unwrap_and_pack(&cube_mesh(), &config)
+        .expect("an unpackable gutter should not fail");
+    assert_eq!(out.face_uvs.len(), 12);
+    assert!(stats.chart_count >= 1);
+    assert_uvs_finite_and_in_unit_square(&out.uvs);
+}
+
+#[test]
+fn margin_scales_with_resolution() {
+    let at_1024 = UnwrapConfig {
+        margin_px: 16,
+        ..UnwrapConfig::default()
+    };
+    let at_256 = UnwrapConfig {
+        margin_px: 4,
+        resolution: 256,
+        ..UnwrapConfig::default()
+    };
+    let (wide, _) = unwrap_and_pack(&cube_mesh(), &at_1024).unwrap();
+    let (scaled, _) = unwrap_and_pack(&cube_mesh(), &at_256).unwrap();
+    assert_eq!(wide.uvs, scaled.uvs);
+    let (narrow, _) = unwrap_and_pack(&cube_mesh(), &UnwrapConfig::default()).unwrap();
+    assert_ne!(narrow.uvs, wide.uvs);
+}
