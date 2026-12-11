@@ -112,6 +112,16 @@ impl BoardState {
 
     #[inline]
     fn fits(&self, mask: &RasterMask, gx: usize, gy: usize) -> bool {
+        self.blocked_advance(mask, gx, gy) == 0
+    }
+
+    /// Returns 0 when the mask fits at `(gx, gy)`. Otherwise returns how many cells to the right
+    /// are certain to collide as well, so the caller can jump past them.
+    ///
+    /// The jump comes from one colliding board cell: while the mask keeps a set cell over it,
+    /// the placement stays blocked, so the run of set mask cells left of the hit can be skipped.
+    #[inline]
+    fn blocked_advance(&self, mask: &RasterMask, gx: usize, gy: usize) -> usize {
         if mask.width_cells >= 16 && mask.height_cells >= 16 {
             let block_x = (gx + 8) >> 4;
             let block_y = (gy + 8) >> 4;
@@ -119,7 +129,7 @@ impl BoardState {
                 && block_y < COARSE_GRID
                 && (self.coarse_full[block_y] & (1u64 << block_x)) != 0
             {
-                return false;
+                return 1;
             }
         }
 
@@ -129,8 +139,9 @@ impl BoardState {
         if bit_shift == 0 {
             for &(row, word_col, word) in &mask.non_zero_words {
                 let board_row = (gy + row) * WORDS_PER_ROW;
-                if (self.rows[board_row + word_shift + word_col] & word) != 0 {
-                    return false;
+                let hit = self.rows[board_row + word_shift + word_col] & word;
+                if hit != 0 {
+                    return set_run_below(word, 63 - hit.leading_zeros() as usize);
                 }
             }
         } else {
@@ -138,19 +149,29 @@ impl BoardState {
             for &(row, word_col, word) in &mask.non_zero_words {
                 let board_row = (gy + row) * WORDS_PER_ROW;
                 let board_col = word_shift + word_col;
-                if (self.rows[board_row + board_col] & (word << bit_shift)) != 0 {
-                    return false;
+                let lower_hit = self.rows[board_row + board_col] & (word << bit_shift);
+                if lower_hit != 0 {
+                    let mask_bit = 63 - lower_hit.leading_zeros() as usize - bit_shift;
+                    return set_run_below(word, mask_bit);
                 }
                 let upper = word >> inv_shift;
                 if upper != 0 && board_col + 1 < WORDS_PER_ROW {
-                    if (self.rows[board_row + board_col + 1] & upper) != 0 {
-                        return false;
+                    let upper_hit = self.rows[board_row + board_col + 1] & upper;
+                    if upper_hit != 0 {
+                        let mask_bit = 63 - upper_hit.leading_zeros() as usize + inv_shift;
+                        return set_run_below(word, mask_bit);
                     }
                 }
             }
         }
-        true
+        0
     }
+}
+
+/// Length of the run of set bits in `word` that ends at `bit` and extends toward bit 0.
+#[inline]
+fn set_run_below(word: u64, bit: usize) -> usize {
+    (!(word << (63 - bit))).leading_zeros() as usize
 }
 
 pub fn pack_charts(
@@ -484,11 +505,12 @@ fn find_fit(
                         gx += advance;
                         continue;
                     }
-                    if board.fits(mask, gx, gy) {
+                    let blocked = board.blocked_advance(mask, gx, gy);
+                    if blocked == 0 {
                         let score = (gx + mask.width_cells).max(gy + mask.height_cells) * 4 + gy + gx;
                         return Some((gx, gy, score));
                     }
-                    gx += step;
+                    gx += blocked.div_ceil(step) * step;
                 }
                 gy += step;
             }
@@ -527,11 +549,12 @@ fn find_fit(
                 gx += advance;
                 continue;
             }
-            if board.fits(mask, gx, gy) {
+            let blocked = board.blocked_advance(mask, gx, gy);
+            if blocked == 0 {
                 best = Some((gx, gy, score));
                 break;
             }
-            gx += step;
+            gx += blocked.div_ceil(step) * step;
         }
         gy += step;
     }
