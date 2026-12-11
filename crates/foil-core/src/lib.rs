@@ -41,6 +41,14 @@ pub struct UnwrapConfig {
     pub max_split_depth: usize,
     #[serde(default)]
     pub fast_mode: bool,
+    /// Treat vertices at exactly the same place as one vertex. Turn it off to keep every
+    /// repeated vertex as a border.
+    #[serde(default = "default_weld_positions")]
+    pub weld_positions: bool,
+}
+
+fn default_weld_positions() -> bool {
+    true
 }
 
 impl Default for UnwrapConfig {
@@ -52,6 +60,7 @@ impl Default for UnwrapConfig {
             rays_per_edge: 24,
             max_split_depth: 4,
             fast_mode: false,
+            weld_positions: true,
         }
     }
 }
@@ -188,6 +197,64 @@ fn normalize_to_unit_size(input: &MeshInput) -> MeshInput {
     normalized
 }
 
+/// Returns a copy of the input where vertices at exactly the same place share one index.
+///
+/// Exported meshes often repeat a vertex once per normal or per old UV island. Without welding
+/// every repeat reads as an open border, so a model can fall apart into one chart per polygon.
+/// A face that would collapse (two corners at one place) keeps its own vertices.
+fn weld_coincident_positions(input: &MeshInput) -> MeshInput {
+    let mut index_by_position: std::collections::HashMap<[u64; 3], usize> =
+        std::collections::HashMap::with_capacity(input.positions.len());
+    let mut welded_positions: Vec<[f64; 3]> = Vec::with_capacity(input.positions.len());
+    let mut welded_index = Vec::with_capacity(input.positions.len());
+    for position in &input.positions {
+        // Adding 0.0 turns -0.0 into 0.0, so the two compare as one place.
+        let key = [
+            (position[0] + 0.0).to_bits(),
+            (position[1] + 0.0).to_bits(),
+            (position[2] + 0.0).to_bits(),
+        ];
+        let next_index = welded_positions.len();
+        let index = *index_by_position.entry(key).or_insert(next_index);
+        if index == next_index {
+            welded_positions.push(*position);
+        }
+        welded_index.push(index);
+    }
+    if welded_positions.len() == input.positions.len() {
+        return input.clone();
+    }
+
+    let mut welded_faces = Vec::with_capacity(input.faces.len());
+    for face in &input.faces {
+        let welded_face = [welded_index[face[0]], welded_index[face[1]], welded_index[face[2]]];
+        let collapses = welded_face[0] == welded_face[1]
+            || welded_face[1] == welded_face[2]
+            || welded_face[0] == welded_face[2];
+        if collapses {
+            let first_private = welded_positions.len();
+            for &vertex_index in face {
+                welded_positions.push(input.positions[vertex_index]);
+            }
+            welded_faces.push([first_private, first_private + 1, first_private + 2]);
+        } else {
+            welded_faces.push(welded_face);
+        }
+    }
+    let welded_seams = input
+        .forced_seams
+        .iter()
+        .map(|seam| [welded_index[seam[0]], welded_index[seam[1]]])
+        .collect();
+
+    MeshInput {
+        positions: welded_positions,
+        faces: welded_faces,
+        forced_seams: welded_seams,
+        face_groups: input.face_groups.clone(),
+    }
+}
+
 pub fn unwrap_and_pack(
     input: &MeshInput,
     config: &UnwrapConfig,
@@ -199,7 +266,12 @@ pub fn unwrap_and_pack(
 
     let mut timer = StageTimer::start();
     let normalized_input = normalize_to_unit_size(input);
-    let prepared = mesh::PreparedMesh::from_input(&normalized_input);
+    let pipeline_input = if config.weld_positions {
+        weld_coincident_positions(&normalized_input)
+    } else {
+        normalized_input
+    };
+    let prepared = mesh::PreparedMesh::from_input(&pipeline_input);
     let prep_ms = timer.elapsed_ms_and_reset();
 
     let effective_rays = if config.fast_mode {
@@ -221,6 +293,7 @@ pub fn unwrap_and_pack(
     let chart_count = parameterized_charts.len();
     let (mut uv_output, pack_scale) = pack::pack_charts(&prepared, parameterized_charts, config);
     uv_output.positions.clone_from(&input.positions);
+    uv_output.face_positions.clone_from(&input.faces);
     let pack_ms = timer.elapsed_ms_and_reset();
 
     Ok((

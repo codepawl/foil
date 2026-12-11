@@ -463,3 +463,59 @@ fn mesh_with_no_extent_does_not_panic() {
     let (output, _) = unwrap_and_pack(&mesh, &UnwrapConfig::default()).unwrap();
     assert!(output.uvs.iter().flatten().all(|coordinate| coordinate.is_finite()));
 }
+
+/// A flat sheet of quads where every quad owns its four vertices, the way exporters write a
+/// mesh that has one normal or one UV island per polygon.
+fn sheet_with_private_vertices(quads_per_side: usize) -> MeshInput {
+    let mut positions = Vec::new();
+    let mut faces = Vec::new();
+    for row in 0..quads_per_side {
+        for column in 0..quads_per_side {
+            let first_vertex = positions.len();
+            let left = column as f64;
+            let bottom = row as f64;
+            positions.push([left, bottom, 0.0]);
+            positions.push([left + 1.0, bottom, 0.0]);
+            positions.push([left + 1.0, bottom + 1.0, 0.0]);
+            positions.push([left, bottom + 1.0, 0.0]);
+            faces.push([first_vertex, first_vertex + 1, first_vertex + 2]);
+            faces.push([first_vertex, first_vertex + 2, first_vertex + 3]);
+        }
+    }
+    MeshInput {
+        positions,
+        faces,
+        forced_seams: Vec::new(),
+        face_groups: Vec::new(),
+    }
+}
+
+#[test]
+fn repeated_vertices_at_one_place_are_welded_into_one_chart() {
+    let mesh = sheet_with_private_vertices(6);
+    let (output, stats) = unwrap_and_pack(&mesh, &UnwrapConfig::default()).unwrap();
+    assert_eq!(stats.chart_count, 1, "a flat welded sheet is one chart");
+    assert_eq!(output.positions, mesh.positions);
+    assert_eq!(output.face_positions, mesh.faces);
+    assert_eq!(output.face_uvs.len(), mesh.faces.len());
+
+    let unwelded_config = UnwrapConfig {
+        weld_positions: false,
+        ..UnwrapConfig::default()
+    };
+    let (_, unwelded_stats) = unwrap_and_pack(&mesh, &unwelded_config).unwrap();
+    assert_eq!(unwelded_stats.chart_count, 36, "without welding every quad is its own chart");
+}
+
+#[test]
+fn welding_keeps_a_face_whose_corners_share_one_place() {
+    let mut mesh = sheet_with_private_vertices(2);
+    let first_vertex = mesh.positions.len();
+    mesh.positions.push([0.0, 0.0, 0.0]);
+    mesh.positions.push([0.0, 0.0, 0.0]);
+    mesh.positions.push([1.0, 0.0, 0.0]);
+    mesh.faces.push([first_vertex, first_vertex + 1, first_vertex + 2]);
+    let (output, _) = unwrap_and_pack(&mesh, &UnwrapConfig::default()).unwrap();
+    assert_eq!(output.face_uvs.len(), mesh.faces.len());
+    assert!(output.uvs.iter().flatten().all(|coordinate| coordinate.is_finite()));
+}
