@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
@@ -218,26 +218,46 @@ fn split_distorted_chart(
     Some((part_a, part_b))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct FaceDistance {
+    distance: f64,
+    face: usize,
+}
+
+impl Eq for FaceDistance {}
+
+impl Ord for FaceDistance {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        // Reversed so `BinaryHeap` pops the nearest face first.
+        other
+            .distance
+            .total_cmp(&self.distance)
+            .then_with(|| other.face.cmp(&self.face))
+    }
+}
+
+impl PartialOrd for FaceDistance {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 fn dijkstra_faces(adj: &[Vec<(usize, f64)>], seeds: &[usize]) -> Vec<f64> {
     let mut dist = vec![f64::INFINITY; adj.len()];
-    let mut queue = VecDeque::new();
-    let mut in_queue = vec![false; adj.len()];
+    let mut heap = BinaryHeap::with_capacity(adj.len());
     for &seed in seeds {
         dist[seed] = 0.0;
-        in_queue[seed] = true;
-        queue.push_back(seed);
+        heap.push(FaceDistance { distance: 0.0, face: seed });
     }
-    while let Some(current_face) = queue.pop_front() {
-        in_queue[current_face] = false;
-        let current_dist = dist[current_face];
-        for &(next_face, weight) in &adj[current_face] {
-            let candidate = current_dist + weight;
+    while let Some(FaceDistance { distance, face }) = heap.pop() {
+        if distance > dist[face] {
+            continue;
+        }
+        for &(next_face, weight) in &adj[face] {
+            let candidate = distance + weight;
             if candidate < dist[next_face] {
                 dist[next_face] = candidate;
-                if !in_queue[next_face] {
-                    in_queue[next_face] = true;
-                    queue.push_back(next_face);
-                }
+                heap.push(FaceDistance { distance: candidate, face: next_face });
             }
         }
     }
@@ -351,6 +371,8 @@ fn parameterize_single_disk_inner(disk: &ChartDisk, guard_boundary: bool) -> Par
     finalize_chart_metrics(disk, uvs, &frames, total_3d_area)
 }
 
+const NO_SLOT: usize = usize::MAX;
+
 struct SlimPcgScratch {
     inv_diag: Vec<[[f64; 2]; 2]>,
     matrix_vec: Vec<[f64; 2]>,
@@ -425,6 +447,32 @@ fn slim_optimize(
     }
     drop(neighbor_sets);
 
+    // Where each off-diagonal block of a face lands in `off_blocks`, resolved once instead of
+    // with a binary search per corner pair on every SLIM iteration.
+    let mut face_off_slots: Vec<[[usize; 3]; 3]> = Vec::with_capacity(valid_faces.len());
+    for &face_index in &valid_faces {
+        let face = disk.local_faces[face_index];
+        let mut slots = [[NO_SLOT; 3]; 3];
+        for corner_first in 0..3 {
+            let vert_first = face[corner_first];
+            if vert_first == 0 {
+                continue;
+            }
+            let row_start = row_offsets[vert_first];
+            let row_cols = &col_indices[row_start..row_offsets[vert_first + 1]];
+            for corner_second in 0..3 {
+                let vert_second = face[corner_second];
+                if vert_second == vert_first || vert_second == 0 {
+                    continue;
+                }
+                if let Ok(slot) = row_cols.binary_search(&vert_second) {
+                    slots[corner_first][corner_second] = row_start + slot;
+                }
+            }
+        }
+        face_off_slots.push(slots);
+    }
+
     let mut diag_blocks = vec![[[0.0, 0.0], [0.0, 0.0]]; vert_count];
     let mut off_blocks = vec![[[0.0, 0.0], [0.0, 0.0]]; total_off_slots];
     let mut rhs = vec![[0.0, 0.0]; vert_count];
@@ -446,7 +494,7 @@ fn slim_optimize(
             rhs[vert_i][1] = reg * uvs[vert_i][1];
         }
 
-        for &face_index in &valid_faces {
+        for (&face_index, off_slots) in valid_faces.iter().zip(face_off_slots.iter()) {
             let face = disk.local_faces[face_index];
             let frame = &frames[face_index];
             let jac = compute_jacobian(uvs, &face, frame);
@@ -468,9 +516,6 @@ fn slim_optimize(
                 rhs[vert_first][1] +=
                     area * (weight_mat[0][1] * rot_grad[0] + weight_mat[1][1] * rot_grad[1]);
 
-                let row_cols = &col_indices[row_offsets[vert_first]..row_offsets[vert_first + 1]];
-                let row_start = row_offsets[vert_first];
-
                 for corner_second in 0..3 {
                     let vert_second = face[corner_second];
                     let grad_second = frame.grad[corner_second];
@@ -489,8 +534,8 @@ fn slim_optimize(
                         // Pin vertex 0 cleanly into RHS while preserving SPD symmetry.
                         rhs[vert_first][0] -= block[0][0] * uvs[0][0] + block[0][1] * uvs[0][1];
                         rhs[vert_first][1] -= block[1][0] * uvs[0][0] + block[1][1] * uvs[0][1];
-                    } else if let Ok(slot) = row_cols.binary_search(&vert_second) {
-                        let off_slot = &mut off_blocks[row_start + slot];
+                    } else if off_slots[corner_first][corner_second] != NO_SLOT {
+                        let off_slot = &mut off_blocks[off_slots[corner_first][corner_second]];
                         off_slot[0][0] += block[0][0];
                         off_slot[0][1] += block[0][1];
                         off_slot[1][0] += block[1][0];
