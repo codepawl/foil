@@ -3,7 +3,7 @@ name = "foil-wasm"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "WebAssembly bindings for foil-core"
+description = "WebAssembly build of foil for browsers and Node"
 
 [lib]
 crate-type = ["cdylib"]

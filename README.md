@@ -1,67 +1,42 @@
 # foil
 
-`foil` is a pure-Rust MIT library, CLI, and WebAssembly module for visibility-aware auto-seam placement and atlas packing.
+`foil` unwraps a 3D mesh into a UV atlas. You give it triangles. It chooses the seams, flattens each piece and packs the pieces into one square texture.
 
-By [CodePawl](https://codepawl.com).
+`foil` is written in Rust. It runs as a library, a command line tool and a WebAssembly module with no JavaScript dependencies. [CodePawl](https://codepawl.com) makes it.
 
-## Overview
+![Seams and UV layout on the spot mesh, xatlas against foil](docs/qa/spot_compare.png)
 
-`foil` unwraps triangle meshes, quad meshes, and non-manifold triangle soups into non-overlapping `[0, 1]^2` UV atlases.
+## What it does
 
-The pipeline runs in five steps:
+- It hides seams. `foil` puts cuts in creases and in places that a viewer rarely sees.
+- It packs the atlas tightly. Small islands go into the holes of large islands.
+- It accepts broken meshes. Triangle soups, non-manifold edges and pinched vertices all unwrap.
+- It keeps your quads whole when you pass one polygon ID for each triangle.
+- It keeps the seams that you force.
 
-1. Manifold sanitization splits pinch vertices and pairs only opposite-wound faces per edge.
-2. A 24-ray BVH visibility pass scores edge occlusion and combines visibility with signed dihedral angle.
-3. Bilateral normal smoothing on interior manifold faces prepares clean regions for a dual Maximum Spanning Tree cut-locus.
-4. Free-boundary SLIM with PCG Tutte initialization flattens each disk and bisects self-intersecting or stretched charts across polygon groups.
-5. A `1024x1024` bitwise occupancy packer nests rotated islands into concavities and enforces exact pixel gutters.
+On the 12 test meshes, no triangle flips and each island stays inside the `0` to `1` square.
 
-All core geometry code in `crates/foil-core` uses `#![forbid(unsafe_code)]`.
+## Use the command line tool
 
-## 12-mesh benchmark against `xatlas 0.0.11`
+1. Build the workspace: `cargo build --release`.
+2. Unwrap a mesh: `./target/release/foil --input mesh.obj --output out.obj`.
 
-We measured `foil` against `xatlas 0.0.11` on a frozen 12-mesh benchmark suite. The suite covers organic meshes (`spot`, `suzanne`, `homer`, `ogre`), CAD parts (`fandisk`, `rocker_arm`, `cad_enclosure`), game assets (`robot_expressive`, `fishing_boat`, `sample_model`), and dirty AI soups (`spot_ai_soup`, `fandisk_noisy_soup`).
+The tool writes `out.obj` with packed texture coordinates.
 
-| Method | Charts | Seam Length | Visibility Seam | Crease Align | SD Mean (p95) | Pack Efficiency | Overlap | Flips | Mean Time |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `xatlas 0.0.11` | 599.58 | 44.486 | 0.679 | 79.3% | 2.015 (2.101) | 55.4% | 0.02% | 0 | 604.1 ms |
-| **`foil v0.6`** | **610.17** | **45.838** | **0.681** | 73.9% | **2.051 (2.298)** | **61.6%** | **0.00%** | **0** | **466.0 ms** |
+| Flag | Default | Effect |
+| --- | ---: | --- |
+| `--margin-px` | `4` | Gap between islands, in pixels of the texture size. |
+| `--res` | `1024` | Texture size that you bake at. `foil` scales the gap to match it. |
+| `--sd-limit` | `4.2` | Stretch limit. `foil` splits an island that stretches more than this value. |
+| `--stats` | none | Path of a JSON file for the chart count and the time of each stage. |
 
-Key per-mesh measurements:
+## Use the WebAssembly module
 
-- `spot`: `foil` drops chart count from `87` to `13` (`65.4%` pack efficiency, `100.0%` crease, `0` flips).
-- `fandisk`: `foil` reaches `12` charts against `16` (`67.6%` vs `56.8%` pack efficiency, `100.0%` crease).
-- `rocker_arm`: `foil` packs at `72.7%` vs `53.8%` (`20` vs `47` charts, `1.02 s` vs `3.00 s`).
-- `cad_enclosure`: `foil` packs at `86.7%` vs `76.8%`.
-- `ogre`: `foil` cleans `2,279` non-manifold edges with `0` flips and `2.022` mean Symmetric Dirichlet.
-- Heavy WASM test: a `50,000`-triangle torus runs in `2.62 s` with `23` charts and `0` flips (`fast: true`).
+1. Add the target: `rustup target add wasm32-unknown-unknown`.
+2. Build the module: `cargo build --release -p foil-wasm --target wasm32-unknown-unknown`.
+3. Run the tests: `node --test wasm/test_wasm.mjs`. The summary prints `pass 3`.
 
-## Visual comparisons
-
-![Spot seam and UV comparison](docs/qa/spot_compare.png)
-
-![Fandisk seam and UV comparison](docs/qa/fandisk_compare.png)
-
-![Rocker arm seam and UV comparison](docs/qa/rocker_arm_compare.png)
-
-## Quick start
-
-### Run the native CLI
-
-1. Install Rust with the `wasm32-unknown-unknown` target: `rustup target add wasm32-unknown-unknown`.
-2. Build the release workspace: `cargo build --release`.
-3. Unwrap an OBJ mesh: `./target/release/foil --input mesh.obj --output out.obj`.
-
-The CLI writes `out.obj` with packed texture coordinates and zero flipped triangles.
-
-### Build and run the WebAssembly module
-
-The WebAssembly binary `foil_wasm.wasm` compiles to `331 KB` with zero JavaScript dependencies.
-
-1. Build the release `.wasm` module: `cargo build --release -p foil-wasm --target wasm32-unknown-unknown`.
-2. Run the Node smoke tests: `node --test wasm/test_wasm.mjs`.
-
-The test script outputs `pass 3`, including the `50,000`-triangle stress test.
+The build writes `target/wasm32-unknown-unknown/release/foil_wasm.wasm`, a file of 329 KB.
 
 ```js
 import { readFile } from "node:fs/promises";
@@ -71,35 +46,79 @@ const wasmBytes = await readFile("target/wasm32-unknown-unknown/release/foil_was
 const { unwrapAndPack } = await loadFoilWasm(wasmBytes);
 
 const result = unwrapAndPack({
-  positions,
-  faces,
-  forcedSeams: null,
-  faceGroups: null,
+  positions, // Float32Array, three numbers for each vertex
+  faces, // Uint32Array, three vertex indices for each triangle
   marginPx: 4,
   resolution: 1024,
-  fast: false,
 });
 ```
 
-Pass `forcedSeams` as flat vertex-index pairs to lock user seams. Pass `faceGroups` (one polygon ID per triangle) to keep quad and n-gon diagonals intact.
+| Option | Default | Effect |
+| --- | ---: | --- |
+| `marginPx` | `4` | Gap between islands, in pixels of `resolution`. |
+| `resolution` | `1024` | Texture size that you bake at. |
+| `sdLimit` | `4.2` | Stretch limit before `foil` splits an island. |
+| `fast` | `false` | Preview mode. It casts fewer rays and tries fewer positions for each island. |
+| `forcedSeams` | `null` | Pairs of vertex indices. `foil` cuts along each pair. |
+| `faceGroups` | `null` | One polygon ID for each triangle. `foil` does not cut inside a polygon. |
 
-### Run the 12-mesh benchmark suite
+If a position is `NaN` or infinite, or an index points outside the mesh, `unwrapAndPack` throws an error that names the element.
 
-1. Sync Python test dependencies: `uv sync`.
-2. Fetch the public test meshes: `uv run python bench/fetch_benchmark.py`.
-3. Run the evaluator against `foil`: `uv run python bench/run_bench.py --method foil --tag foil_v06`.
+## Results against xatlas
 
-The benchmark prints per-mesh metrics and writes JSON results to `results/foil_v06.json`.
+We ran `foil` and `xatlas 0.0.11` on the same 12 meshes. The set has organic models, CAD parts, game assets and two noisy triangle soups.
+
+| Mean of 12 meshes | `xatlas 0.0.11` | `foil` |
+| --- | ---: | ---: |
+| Atlas area in use | 55.4% | 61.6% |
+| Overlapping area | 0.02% | 0.00% |
+| Flipped triangles | 0 | 0 |
+| Charts | 599.58 | 610.17 |
+| Seam length | 44.486 | 45.838 |
+| Seam visibility (lower is better) | 0.679 | 0.681 |
+| Seams on creases | 79.3% | 73.9% |
+| Stretch, mean (95th percentile) | 2.015 (2.101) | 2.051 (2.298) |
+| Time for each mesh | 604.1 ms | 466.0 ms |
+
+`foil` uses more of the atlas and has less overlap. `xatlas` puts more seams on creases and stretches a little less.
+
+Three meshes show the largest differences:
+
+- `spot`: `foil` makes 13 charts and `xatlas` makes 87.
+- `rocker_arm`: `foil` fills 72.7% of the atlas with 20 charts. `xatlas` fills 53.8% with 47 charts.
+- `cad_enclosure`: `foil` fills 86.7% of the atlas and `xatlas` fills 76.8%.
+
+![Seams and UV layout on the fandisk mesh](docs/qa/fandisk_compare.png)
+
+![Seams and UV layout on the rocker arm mesh](docs/qa/rocker_arm_compare.png)
+
+### Run the benchmark
+
+1. Install the Python dependencies: `uv sync`.
+2. Download the test meshes: `uv run python bench/fetch_benchmark.py`.
+3. Run the benchmark: `uv run python bench/run_bench.py --method foil --tag my_run`.
+
+The run prints one row for each mesh and writes `results/my_run.json`.
+
+## How it works
+
+1. Clean the mesh. `foil` splits pinched vertices and joins only the faces that agree on direction.
+2. Score each edge. `foil` casts 24 rays from the edge and counts how many escape. A hidden edge or a sharp crease is a cheap place to cut.
+3. Cut the mesh into charts along the cheap edges.
+4. Flatten each chart with SLIM, which keeps stretch low. If a chart overlaps itself or stretches too much, `foil` splits it and flattens the halves.
+5. Pack the charts. `foil` tries up to 8 rotations for each chart on a 1024 by 1024 grid. It keeps the tightest fit.
 
 ## Repository layout
 
-- `crates/foil-core`: core mesh prep, BVH visibility, SLIM solver, and `1024x1024` bitset packer (`#![forbid(unsafe_code)]`).
-- `crates/foil-cli`: native CLI binary (`foil`) with `--stats` JSON stage telemetry.
-- `crates/foil-wasm`: `cdylib` linear-memory bindings (`alloc_bytes`, `free_bytes`, `unwrap_pack_f32`, `unwrap_pack_v2_f32`).
-- `wasm/foil.mjs`: browser and Node ESM wrapper with async and sync loaders.
-- `bench/`: frozen `metrics.py` evaluator with C++ BVH helper, benchmark runner, and QA renderer.
-- `results/`: saved JSON reports from the `xatlas` baseline and every release (including historical `seam_uv_*` runs).
-- `decisions.tsv`: append-only experiment log for every optimization kept or reverted.
+| Path | Contents |
+| --- | --- |
+| `crates/foil-core` | The library. It has no `unsafe` code. |
+| `crates/foil-cli` | The `foil` command line tool. |
+| `crates/foil-wasm` | The WebAssembly bindings. |
+| `wasm/foil.mjs` | The JavaScript loader for browsers and Node. |
+| `bench/` | The benchmark runner, the metrics and the picture renderer. |
+| `results/` | One JSON report for each release and for the `xatlas` baseline. |
+| `decisions.tsv` | A log of each optimization that we kept or reverted. |
 
 ## License
 

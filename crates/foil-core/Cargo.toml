@@ -3,7 +3,7 @@ name = "foil-core"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "foil: semantic visibility-aware auto-seam UV unwrapping and hole-nesting atlas packer"
+description = "Automatic UV unwrapping for triangle meshes: hidden seams, low stretch and one packed atlas"
 
 [features]
 default = ["parallel"]
