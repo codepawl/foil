@@ -339,6 +339,7 @@ fn out_of_range_indices_are_rejected() {
 
 #[test]
 fn zero_area_faces_do_not_panic() {
+    // Zero-size charts cannot be placed, so this is the case that reaches the grid fallback.
     let mesh = MeshInput {
         positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [3.0, 0.0, 0.0]],
         faces: vec![[0, 1, 2], [1, 2, 3]],
@@ -352,13 +353,13 @@ fn zero_area_faces_do_not_panic() {
 }
 
 #[test]
-fn gutter_too_wide_to_pack_falls_back_to_a_grid() {
+fn oversized_margin_still_returns_uvs_in_the_unit_square() {
     let config = UnwrapConfig {
         margin_px: 600,
         ..UnwrapConfig::default()
     };
     let (out, stats) = unwrap_and_pack(&cube_mesh(), &config)
-        .expect("an unpackable gutter should not fail");
+        .expect("an oversized margin should not fail");
     assert_eq!(out.face_uvs.len(), 12);
     assert!(stats.chart_count >= 1);
     assert_uvs_finite_and_in_unit_square(&out.uvs);

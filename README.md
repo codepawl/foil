@@ -34,7 +34,8 @@ The tool writes `out.obj` with packed texture coordinates.
 
 1. Add the target: `rustup target add wasm32-unknown-unknown`.
 2. Build the module: `cargo build --release -p foil-wasm --target wasm32-unknown-unknown`.
-3. Run the tests: `node --test wasm/test_wasm.mjs`. The summary prints `pass 3`.
+3. Download the test meshes: `uv run python bench/fetch_benchmark.py`.
+4. Run the tests: `node --test wasm/test_wasm.mjs`. The summary prints `pass 3`.
 
 The build writes `target/wasm32-unknown-unknown/release/foil_wasm.wasm`, a file of 329 KB.
 
