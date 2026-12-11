@@ -45,6 +45,9 @@ fn main() {
                     config.sd_limit = val.parse().unwrap_or(config.sd_limit);
                 }
             }
+            "--no-weld" => {
+                config.weld_positions = false;
+            }
             other => {
                 eprintln!("Unknown argument: {other}");
                 std::process::exit(2);

@@ -382,3 +382,163 @@ fn margin_scales_with_resolution() {
     let (narrow, _) = unwrap_and_pack(&cube_mesh(), &UnwrapConfig::default()).unwrap();
     assert_ne!(narrow.uvs, wide.uvs);
 }
+
+fn torus_mesh(major_steps: usize, minor_steps: usize) -> MeshInput {
+    let major_radius = 0.7;
+    let minor_radius = 0.25;
+    let mut positions = Vec::new();
+    for major_index in 0..major_steps {
+        let theta = 2.0 * std::f64::consts::PI * (major_index as f64) / (major_steps as f64);
+        for minor_index in 0..minor_steps {
+            let phi = 2.0 * std::f64::consts::PI * (minor_index as f64) / (minor_steps as f64);
+            let radial = major_radius + minor_radius * phi.cos();
+            positions.push([radial * theta.cos(), radial * theta.sin(), minor_radius * phi.sin()]);
+        }
+    }
+    let mut faces = Vec::new();
+    for major_index in 0..major_steps {
+        let next_major = (major_index + 1) % major_steps;
+        for minor_index in 0..minor_steps {
+            let next_minor = (minor_index + 1) % minor_steps;
+            let corner_00 = major_index * minor_steps + minor_index;
+            let corner_10 = next_major * minor_steps + minor_index;
+            let corner_11 = next_major * minor_steps + next_minor;
+            let corner_01 = major_index * minor_steps + next_minor;
+            faces.push([corner_00, corner_10, corner_11]);
+            faces.push([corner_00, corner_11, corner_01]);
+        }
+    }
+    MeshInput {
+        positions,
+        faces,
+        forced_seams: Vec::new(),
+        face_groups: Vec::new(),
+    }
+}
+
+fn scaled_and_moved(mesh: &MeshInput, factor: f64, offset: f64) -> MeshInput {
+    let mut moved = mesh.clone();
+    for position in &mut moved.positions {
+        for coordinate in position.iter_mut() {
+            *coordinate = *coordinate * factor + offset;
+        }
+    }
+    moved
+}
+
+#[test]
+fn size_and_place_of_the_mesh_do_not_change_the_charts() {
+    let reference_mesh = torus_mesh(48, 24);
+    let config = UnwrapConfig::default();
+    let (_, reference_stats) = unwrap_and_pack(&reference_mesh, &config).unwrap();
+
+    for (factor, offset) in [(0.001, 0.0), (1000.0, 0.0), (1.0, 50.0), (0.001, 50.0)] {
+        let variant_mesh = scaled_and_moved(&reference_mesh, factor, offset);
+        let (variant_output, variant_stats) = unwrap_and_pack(&variant_mesh, &config).unwrap();
+        // Rounding in the scale step can move a seam by a few edges on a mesh this regular, so
+        // the count may differ by a chart or two. Before normalization the 0.001 case went
+        // from 14 charts to 25.
+        let allowed_drift = (reference_stats.chart_count / 4).max(2);
+        assert!(
+            variant_stats.chart_count.abs_diff(reference_stats.chart_count) <= allowed_drift,
+            "chart count went from {} to {} at scale {factor}, offset {offset}",
+            reference_stats.chart_count,
+            variant_stats.chart_count
+        );
+        assert_eq!(
+            variant_output.positions, variant_mesh.positions,
+            "the output must carry the caller's positions, not the normalized ones"
+        );
+    }
+}
+
+#[test]
+fn mesh_with_no_extent_does_not_panic() {
+    let mesh = MeshInput {
+        positions: vec![[2.0, 2.0, 2.0]; 3],
+        faces: vec![[0, 1, 2]],
+        forced_seams: Vec::new(),
+        face_groups: Vec::new(),
+    };
+    let (output, _) = unwrap_and_pack(&mesh, &UnwrapConfig::default()).unwrap();
+    assert!(output.uvs.iter().flatten().all(|coordinate| coordinate.is_finite()));
+}
+
+/// A flat sheet of quads where every quad owns its four vertices, the way exporters write a
+/// mesh that has one normal or one UV island per polygon.
+fn sheet_with_private_vertices(quads_per_side: usize) -> MeshInput {
+    let mut positions = Vec::new();
+    let mut faces = Vec::new();
+    for row in 0..quads_per_side {
+        for column in 0..quads_per_side {
+            let first_vertex = positions.len();
+            let left = column as f64;
+            let bottom = row as f64;
+            positions.push([left, bottom, 0.0]);
+            positions.push([left + 1.0, bottom, 0.0]);
+            positions.push([left + 1.0, bottom + 1.0, 0.0]);
+            positions.push([left, bottom + 1.0, 0.0]);
+            faces.push([first_vertex, first_vertex + 1, first_vertex + 2]);
+            faces.push([first_vertex, first_vertex + 2, first_vertex + 3]);
+        }
+    }
+    MeshInput {
+        positions,
+        faces,
+        forced_seams: Vec::new(),
+        face_groups: Vec::new(),
+    }
+}
+
+#[test]
+fn repeated_vertices_at_one_place_are_welded_into_one_chart() {
+    let mesh = sheet_with_private_vertices(6);
+    let (output, stats) = unwrap_and_pack(&mesh, &UnwrapConfig::default()).unwrap();
+    assert_eq!(stats.chart_count, 1, "a flat welded sheet is one chart");
+    assert_eq!(output.positions, mesh.positions);
+    assert_eq!(output.face_positions, mesh.faces);
+    assert_eq!(output.face_uvs.len(), mesh.faces.len());
+
+    let unwelded_config = UnwrapConfig {
+        weld_positions: false,
+        ..UnwrapConfig::default()
+    };
+    let (_, unwelded_stats) = unwrap_and_pack(&mesh, &unwelded_config).unwrap();
+    assert_eq!(unwelded_stats.chart_count, 36, "without welding every quad is its own chart");
+}
+
+#[test]
+fn welding_keeps_a_face_whose_corners_share_one_place() {
+    let mut mesh = sheet_with_private_vertices(2);
+    let first_vertex = mesh.positions.len();
+    mesh.positions.push([0.0, 0.0, 0.0]);
+    mesh.positions.push([0.0, 0.0, 0.0]);
+    mesh.positions.push([1.0, 0.0, 0.0]);
+    mesh.faces.push([first_vertex, first_vertex + 1, first_vertex + 2]);
+    let (output, _) = unwrap_and_pack(&mesh, &UnwrapConfig::default()).unwrap();
+    assert_eq!(output.face_uvs.len(), mesh.faces.len());
+    assert!(output.uvs.iter().flatten().all(|coordinate| coordinate.is_finite()));
+}
+
+#[test]
+fn stacked_copies_of_one_face_unwrap_without_pairing() {
+    let copy_count = 3000;
+    let mut positions = Vec::with_capacity(copy_count * 3);
+    let mut faces = Vec::with_capacity(copy_count);
+    for copy_index in 0..copy_count {
+        positions.push([0.0, 0.0, 0.0]);
+        positions.push([1.0, 0.0, 0.0]);
+        positions.push([0.0, 1.0, 0.0]);
+        let first_vertex = copy_index * 3;
+        faces.push([first_vertex, first_vertex + 1, first_vertex + 2]);
+    }
+    let mesh = MeshInput {
+        positions,
+        faces,
+        forced_seams: Vec::new(),
+        face_groups: Vec::new(),
+    };
+    let (uv_output, stats) = unwrap_and_pack(&mesh, &UnwrapConfig::default()).expect("stacked copies unwrap");
+    assert_eq!(stats.chart_count, copy_count);
+    assert_eq!(uv_output.face_uvs.len(), copy_count);
+}

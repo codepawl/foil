@@ -13,6 +13,8 @@
 - It accepts broken meshes. Triangle soups, non-manifold edges and pinched vertices all unwrap.
 - It keeps your quads whole when you pass one polygon ID for each triangle.
 - It keeps the seams that you force.
+- It gives the same charts for a small mesh and a large mesh. `foil` scales each mesh to one size before it unwraps.
+- It joins vertices that sit at exactly the same place. A mesh that an exporter split at each face still unwraps into whole islands.
 
 On the 12 test meshes, no triangle flips and each island stays inside the `0` to `1` square.
 
@@ -28,6 +30,7 @@ The tool writes `out.obj` with packed texture coordinates.
 | `--margin-px` | `4` | Gap between islands, in pixels of the texture size. The largest gap is 16 pixels at `1024`. |
 | `--res` | `1024` | Texture size that you bake at. `foil` scales the gap to match it. |
 | `--sd-limit` | `4.2` | Stretch limit. `foil` splits an island that stretches more than this value. |
+| `--no-weld` | off | Keep vertices at the same place apart. `foil` then cuts between them. |
 | `--stats` | none | Path of a JSON file for the chart count and the time of each stage. |
 
 ## Use the WebAssembly module
@@ -37,7 +40,7 @@ The tool writes `out.obj` with packed texture coordinates.
 3. Download the test meshes: `uv run python bench/fetch_benchmark.py`.
 4. Run the tests: `node --test wasm/test_wasm.mjs`. The summary prints `pass 3`.
 
-The build writes `target/wasm32-unknown-unknown/release/foil_wasm.wasm`, a file of 329 KB.
+The build writes `target/wasm32-unknown-unknown/release/foil_wasm.wasm`, a file of 331 KB.
 
 ```js
 import { readFile } from "node:fs/promises";
@@ -63,6 +66,8 @@ const result = unwrapAndPack({
 | `forcedSeams` | `null` | Pairs of vertex indices. `foil` cuts along each pair. |
 | `faceGroups` | `null` | One polygon ID for each triangle. `foil` does not cut inside a polygon. |
 
+The module always joins vertices that sit at exactly the same place. The result keeps your vertex indices.
+
 If a position is `NaN` or infinite, or an index points outside the mesh, `unwrapAndPack` throws an error that names the element.
 
 ## Results against xatlas
@@ -71,23 +76,26 @@ We ran `foil` and `xatlas 0.0.11` on the same 12 meshes. The set has organic mod
 
 | Mean of 12 meshes | `xatlas 0.0.11` | `foil` |
 | --- | ---: | ---: |
-| Atlas area in use | 55.4% | 61.6% |
+| Atlas area in use | 55.4% | 59.9% |
 | Overlapping area | 0.02% | 0.00% |
 | Flipped triangles | 0 | 0 |
-| Charts | 599.58 | 610.17 |
-| Seam length | 44.486 | 45.838 |
-| Seam visibility (lower is better) | 0.679 | 0.681 |
-| Seams on creases | 79.3% | 73.9% |
-| Stretch, mean (95th percentile) | 2.015 (2.101) | 2.051 (2.298) |
-| Time for each mesh | 604.1 ms | 466.0 ms |
+| Charts | 477.83 | 472.00 |
+| Seam length | 29.550 | 29.060 |
+| Seam visibility (lower is better) | 0.682 | 0.674 |
+| Seams on creases | 75.6% | 64.1% |
+| Stretch, mean (95th percentile) | 2.015 (2.101) | 2.071 (2.370) |
+| Time for each mesh | 533.7 ms | 255.0 ms |
 
-`foil` uses more of the atlas and has less overlap. `xatlas` puts more seams on creases and stretches a little less.
+`foil` uses more of the atlas, runs faster and has less overlap. Chart count and seam length are close. `xatlas` puts more seams on creases and stretches a little less.
 
-Three meshes show the largest differences:
+The benchmark counts vertices at exactly the same place as one vertex, for both tools.
 
-- `spot`: `foil` makes 13 charts and `xatlas` makes 87.
-- `rocker_arm`: `foil` fills 72.7% of the atlas with 20 charts. `xatlas` fills 53.8% with 47 charts.
-- `cad_enclosure`: `foil` fills 86.7% of the atlas and `xatlas` fills 76.8%.
+Four meshes show the largest differences:
+
+- `spot`: `foil` makes 5 charts and `xatlas` makes 50.
+- `robot_expressive`: `foil` makes 433 charts and `xatlas` makes 664.
+- `rocker_arm`: `foil` fills 70.4% of the atlas with 20 charts. `xatlas` fills 53.8% with 47 charts.
+- `cad_enclosure`: `foil` fills 87.0% of the atlas and `xatlas` fills 76.8%.
 
 ![Seams and UV layout on the fandisk mesh](docs/qa/fandisk_compare.png)
 
@@ -103,7 +111,7 @@ The run prints one row for each mesh and writes `results/my_run.json`.
 
 ## How it works
 
-1. Clean the mesh. `foil` splits pinched vertices and joins only the faces that agree on direction.
+1. Clean the mesh. `foil` scales the mesh to a radius of 1 and joins vertices at the same place. Then it splits pinched vertices and joins only the faces that agree on direction.
 2. Score each edge. `foil` casts 24 rays from the edge and counts how many escape. A hidden edge or a sharp crease is a cheap place to cut.
 3. Cut the mesh into charts along the cheap edges.
 4. Flatten each chart with SLIM, which keeps stretch low. If a chart overlaps itself or stretches too much, `foil` splits it and flattens the halves.
