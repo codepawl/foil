@@ -693,31 +693,37 @@ fn solve_block_jacobi_pcg_csr(
         };
     }
 
-    let mat_vec = |vec_in: &[[f64; 2]], vec_out: &mut [[f64; 2]]| {
-        for row in 0..vert_count {
-            let diag_block = diag_blocks[row];
-            let mut acc_x = diag_block[0][0] * vec_in[row][0] + diag_block[0][1] * vec_in[row][1];
-            let mut acc_y = diag_block[1][0] * vec_in[row][0] + diag_block[1][1] * vec_in[row][1];
-            let row_start = row_offsets[row];
-            let row_end = row_offsets[row + 1];
-            for slot in row_start..row_end {
-                let col = col_indices[slot];
-                let off = off_blocks[slot];
-                acc_x += off[0][0] * vec_in[col][0] + off[0][1] * vec_in[col][1];
-                acc_y += off[1][0] * vec_in[col][0] + off[1][1] * vec_in[col][1];
+    // Writes `matrix * vec_in` to `vec_out` and returns `vec_in . vec_out`. Every sum keeps the
+    // row order of the separate loops it replaced, so results stay bit-identical.
+    let mat_vec = |vec_in: &[[f64; 2]], vec_out: &mut [[f64; 2]]| -> f64 {
+        let mut dot = 0.0f64;
+        let rows = vec_out.iter_mut().zip(diag_blocks).zip(vec_in).zip(row_offsets.windows(2));
+        for (((out, diag_block), own), row_range) in rows {
+            let mut acc_x = diag_block[0][0] * own[0] + diag_block[0][1] * own[1];
+            let mut acc_y = diag_block[1][0] * own[0] + diag_block[1][1] * own[1];
+            let row_cols = &col_indices[row_range[0]..row_range[1]];
+            let row_blocks = &off_blocks[row_range[0]..row_range[1]];
+            for (&col, off) in row_cols.iter().zip(row_blocks) {
+                let other = vec_in[col];
+                acc_x += off[0][0] * other[0] + off[0][1] * other[1];
+                acc_y += off[1][0] * other[0] + off[1][1] * other[1];
             }
-            vec_out[row] = [acc_x, acc_y];
+            *out = [acc_x, acc_y];
+            dot += own[0] * acc_x + own[1] * acc_y;
         }
+        dot
     };
 
     mat_vec(&scratch.solution, &mut scratch.matrix_vec);
 
     let mut rhs_norm_sq = 0.0f64;
     let mut rz_old = 0.0f64;
+    let mut res_norm_sq = 0.0f64;
     for row in 0..vert_count {
         let res_x = rhs[row][0] - scratch.matrix_vec[row][0];
         let res_y = rhs[row][1] - scratch.matrix_vec[row][1];
         scratch.residual[row] = [res_x, res_y];
+        res_norm_sq += res_x * res_x + res_y * res_y;
         rhs_norm_sq += rhs[row][0] * rhs[row][0] + rhs[row][1] * rhs[row][1];
         let inv = scratch.inv_diag[row];
         let pre_x = inv[0][0] * res_x + inv[0][1] * res_y;
@@ -730,31 +736,23 @@ fn solve_block_jacobi_pcg_csr(
     let stop_sq = tol * tol * rhs_norm_sq.max(1e-16);
 
     for _iter in 0..max_iters {
-        let res_norm_sq: f64 = scratch
-            .residual
-            .iter()
-            .map(|res_pt| res_pt[0] * res_pt[0] + res_pt[1] * res_pt[1])
-            .sum();
         if res_norm_sq <= stop_sq || !rz_old.is_finite() || rz_old.abs() <= 1e-30 {
             break;
         }
-        mat_vec(&scratch.direction_vec, &mut scratch.matrix_dir_vec);
-        let mut dir_ap = 0.0f64;
-        for row in 0..vert_count {
-            dir_ap += scratch.direction_vec[row][0] * scratch.matrix_dir_vec[row][0]
-                + scratch.direction_vec[row][1] * scratch.matrix_dir_vec[row][1];
-        }
+        let dir_ap = mat_vec(&scratch.direction_vec, &mut scratch.matrix_dir_vec);
         if dir_ap <= 1e-30 || !dir_ap.is_finite() {
             break;
         }
         let alpha = rz_old / dir_ap;
         let mut rz_new = 0.0f64;
+        res_norm_sq = 0.0;
         for row in 0..vert_count {
             scratch.solution[row][0] += alpha * scratch.direction_vec[row][0];
             scratch.solution[row][1] += alpha * scratch.direction_vec[row][1];
             let res_x = scratch.residual[row][0] - alpha * scratch.matrix_dir_vec[row][0];
             let res_y = scratch.residual[row][1] - alpha * scratch.matrix_dir_vec[row][1];
             scratch.residual[row] = [res_x, res_y];
+            res_norm_sq += res_x * res_x + res_y * res_y;
             let inv = scratch.inv_diag[row];
             let pre_x = inv[0][0] * res_x + inv[0][1] * res_y;
             let pre_y = inv[1][0] * res_x + inv[1][1] * res_y;
