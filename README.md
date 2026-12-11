@@ -79,21 +79,21 @@ We ran `foil` and `xatlas 0.0.11` on the same 12 meshes. The set has organic mod
 | Atlas area in use | 55.4% | 59.9% |
 | Overlapping area | 0.02% | 0.00% |
 | Flipped triangles | 0 | 0 |
-| Charts | 599.58 | 472.00 |
-| Seam length | 32.938 | 29.069 |
+| Charts | 477.83 | 472.00 |
+| Seam length | 29.550 | 29.060 |
 | Seam visibility (lower is better) | 0.682 | 0.674 |
-| Seams on creases | 72.3% | 64.1% |
+| Seams on creases | 75.6% | 64.1% |
 | Stretch, mean (95th percentile) | 2.015 (2.101) | 2.071 (2.370) |
-| Time for each mesh | 470.6 ms | 255.7 ms |
+| Time for each mesh | 479.9 ms | 255.0 ms |
 
-`foil` uses more of the atlas, cuts shorter seams and has less overlap. `xatlas` puts more seams on creases and stretches a little less.
+`foil` uses more of the atlas, runs faster and has less overlap. Chart count and seam length are close. `xatlas` puts more seams on creases and stretches a little less.
 
 The benchmark counts vertices at exactly the same place as one vertex, for both tools.
 
 Four meshes show the largest differences:
 
-- `spot`: `foil` makes 5 charts and `xatlas` makes 87.
-- `robot_expressive`: `foil` makes 433 charts and `xatlas` makes 1991.
+- `spot`: `foil` makes 5 charts and `xatlas` makes 50.
+- `robot_expressive`: `foil` makes 433 charts and `xatlas` makes 664.
 - `rocker_arm`: `foil` fills 70.4% of the atlas with 20 charts. `xatlas` fills 53.8% with 47 charts.
 - `cad_enclosure`: `foil` fills 87.0% of the atlas and `xatlas` fills 76.8%.
 

@@ -17,7 +17,7 @@
       "vis_weighted_seam": 0.8884428256328655,
       "crease_aligned_pct": 19.900877196388283,
       "pack_efficiency": 0.48911919840198,
-      "runtime_ms": 129.935791,
+      "runtime_ms": 156.716208,
       "category": "organic"
     },
     {
@@ -35,7 +35,7 @@
       "vis_weighted_seam": 0.6906063035298206,
       "crease_aligned_pct": 78.22332762938593,
       "pack_efficiency": 0.6380498782447,
-      "runtime_ms": 112.701459,
+      "runtime_ms": 110.28695900000001,
       "category": "organic"
     },
     {
@@ -53,7 +53,7 @@
       "vis_weighted_seam": 0.8858404989697616,
       "crease_aligned_pct": 5.264312468698644,
       "pack_efficiency": 0.557839006961955,
-      "runtime_ms": 383.1685,
+      "runtime_ms": 380.32491600000003,
       "category": "organic"
     },
     {
@@ -71,7 +71,7 @@
       "vis_weighted_seam": 0.5763878008346458,
       "crease_aligned_pct": 52.64453229843874,
       "pack_efficiency": 0.5079902227891601,
-      "runtime_ms": 725.3100000000001,
+      "runtime_ms": 717.40225,
       "category": "organic"
     },
     {
@@ -89,7 +89,7 @@
       "vis_weighted_seam": 0.9360351509462002,
       "crease_aligned_pct": 100.0,
       "pack_efficiency": 0.676067900398825,
-      "runtime_ms": 191.470958,
+      "runtime_ms": 188.75129099999998,
       "category": "cad"
     },
     {
@@ -107,7 +107,7 @@
       "vis_weighted_seam": 0.8067985545147617,
       "crease_aligned_pct": 8.993246871979633,
       "pack_efficiency": 0.703897143664465,
-      "runtime_ms": 560.4612500000001,
+      "runtime_ms": 562.986834,
       "category": "cad"
     },
     {
@@ -125,7 +125,7 @@
       "vis_weighted_seam": 0.5233136166556454,
       "crease_aligned_pct": 94.15609893099403,
       "pack_efficiency": 0.87011338276753,
-      "runtime_ms": 91.176541,
+      "runtime_ms": 83.643833,
       "category": "cad"
     },
     {
@@ -139,11 +139,11 @@
       "angle_dist_mean": 1.032429174520353,
       "texel_density_cv": 0.07882758804931161,
       "chart_count": 433,
-      "seam_length_norm": 29.955720887345933,
-      "vis_weighted_seam": 0.5561190958898724,
-      "crease_aligned_pct": 85.32966344800909,
+      "seam_length_norm": 29.944679511562462,
+      "vis_weighted_seam": 0.5561432610798572,
+      "crease_aligned_pct": 85.361126696071,
       "pack_efficiency": 0.5667465090876549,
-      "runtime_ms": 112.691667,
+      "runtime_ms": 109.84041599999999,
       "category": "game_asset"
     },
     {
@@ -161,7 +161,7 @@
       "vis_weighted_seam": 0.6315579312400479,
       "crease_aligned_pct": 96.50052867724679,
       "pack_efficiency": 0.440542605766005,
-      "runtime_ms": 70.434333,
+      "runtime_ms": 68.10725,
       "category": "game_asset"
     },
     {
@@ -175,11 +175,11 @@
       "angle_dist_mean": 1.01786627818815,
       "texel_density_cv": 0.05093245311335694,
       "chart_count": 494,
-      "seam_length_norm": 45.760332569922035,
-      "vis_weighted_seam": 0.37914411826007444,
-      "crease_aligned_pct": 80.36456289869507,
+      "seam_length_norm": 45.65471477331922,
+      "vis_weighted_seam": 0.3787135841829076,
+      "crease_aligned_pct": 80.55047859437846,
       "pack_efficiency": 0.61156764839079,
-      "runtime_ms": 200.507833,
+      "runtime_ms": 197.169333,
       "category": "game_asset"
     },
     {
@@ -197,7 +197,7 @@
       "vis_weighted_seam": 0.6614775497429853,
       "crease_aligned_pct": 72.253010367921,
       "pack_efficiency": 0.659639814202585,
-      "runtime_ms": 194.278042,
+      "runtime_ms": 196.127625,
       "category": "ai_soup"
     },
     {
@@ -215,21 +215,21 @@
       "vis_weighted_seam": 0.5547118807956726,
       "crease_aligned_pct": 75.76626114710571,
       "pack_efficiency": 0.46047415753694,
-      "runtime_ms": 296.532333,
+      "runtime_ms": 288.395667,
       "category": "ai_soup"
     }
   ],
   "mean": {
     "chart_count": 472.0,
-    "seam_length_norm": 29.069427860532116,
-    "vis_weighted_seam": 0.6742029439176961,
-    "crease_aligned_pct": 64.11636849457192,
+    "seam_length_norm": 29.05970626283326,
+    "vis_weighted_seam": 0.6741690798437642,
+    "crease_aligned_pct": 64.13448340655069,
     "sym_dirichlet_mean": 2.0707162915663653,
     "sym_dirichlet_p95": 2.369693725687273,
     "texel_density_cv": 0.06176671612682502,
     "pack_efficiency": 0.5985039556843824,
     "overlap_pct": 0.00014824379780199314,
     "flipped_tris": 0.0,
-    "runtime_ms": 255.72239225
+    "runtime_ms": 254.97938183333335
   }
 }

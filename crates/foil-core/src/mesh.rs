@@ -138,6 +138,11 @@ impl PreparedMesh {
                     paired_neighbors[face_1][corner_1] = Some(face_0);
                 }
             } else if incidents.len() > 2 {
+                // Stacked copies of one face all run the same way: no pair can match, so skip the search.
+                let first_direction = incidents[0].2;
+                if incidents.iter().all(|incident| incident.2 == first_direction) {
+                    continue;
+                }
                 let mut best_score = f64::NEG_INFINITY;
                 let mut best_pair: Option<((usize, usize), (usize, usize))> = None;
                 for i in 0..incidents.len() {

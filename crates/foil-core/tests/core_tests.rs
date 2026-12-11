@@ -519,3 +519,26 @@ fn welding_keeps_a_face_whose_corners_share_one_place() {
     assert_eq!(output.face_uvs.len(), mesh.faces.len());
     assert!(output.uvs.iter().flatten().all(|coordinate| coordinate.is_finite()));
 }
+
+#[test]
+fn stacked_copies_of_one_face_unwrap_without_pairing() {
+    let copy_count = 3000;
+    let mut positions = Vec::with_capacity(copy_count * 3);
+    let mut faces = Vec::with_capacity(copy_count);
+    for copy_index in 0..copy_count {
+        positions.push([0.0, 0.0, 0.0]);
+        positions.push([1.0, 0.0, 0.0]);
+        positions.push([0.0, 1.0, 0.0]);
+        let first_vertex = copy_index * 3;
+        faces.push([first_vertex, first_vertex + 1, first_vertex + 2]);
+    }
+    let mesh = MeshInput {
+        positions,
+        faces,
+        forced_seams: Vec::new(),
+        face_groups: Vec::new(),
+    };
+    let (uv_output, stats) = unwrap_and_pack(&mesh, &UnwrapConfig::default()).expect("stacked copies unwrap");
+    assert_eq!(stats.chart_count, copy_count);
+    assert_eq!(uv_output.face_uvs.len(), copy_count);
+}

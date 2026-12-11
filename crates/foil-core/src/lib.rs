@@ -265,11 +265,11 @@ pub fn unwrap_and_pack(
     validate_input(input)?;
 
     let mut timer = StageTimer::start();
-    let normalized_input = normalize_to_unit_size(input);
+    // Weld on the input coordinates: scaling can round two distinct places to one.
     let pipeline_input = if config.weld_positions {
-        weld_coincident_positions(&normalized_input)
+        normalize_to_unit_size(&weld_coincident_positions(input))
     } else {
-        normalized_input
+        normalize_to_unit_size(input)
     };
     let prepared = mesh::PreparedMesh::from_input(&pipeline_input);
     let prep_ms = timer.elapsed_ms_and_reset();

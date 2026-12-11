@@ -71,6 +71,16 @@ def first_vertex_at_each_place(verts: np.ndarray) -> np.ndarray:
     return first_index[inverse.reshape(-1)].astype(np.int64)
 
 
+def first_uv_at_each_place(faces_v: np.ndarray, uvs: np.ndarray, faces_vt: np.ndarray) -> np.ndarray:
+    """Give one UV index to corners that share a vertex and have exactly the same UV coordinates.
+
+    xatlas returns a new UV index for each repeated vertex, even inside one chart.
+    """
+    corner_keys = np.column_stack([faces_v.reshape(-1).astype(np.float64), uvs[faces_vt.reshape(-1)] + 0.0])
+    _, first_corner, inverse = np.unique(corner_keys, axis=0, return_index=True, return_inverse=True)
+    return faces_vt.reshape(-1)[first_corner][inverse.reshape(-1)].reshape(faces_vt.shape)
+
+
 def compute_or_load_mesh_edge_cache(mesh_name: str, input_obj: Path) -> dict[str, np.ndarray]:
     """Deterministic 24-ray edge visibility + geometric dihedral angles cached per input mesh."""
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -319,6 +329,7 @@ def evaluate_uv(mesh_name: str, input_obj: Path, uv_obj: Path, runtime_ms: float
     if len(first_vertex) != len(verts):
         raise ValueError(f"{mesh_name}: the UV file has {len(verts)} vertices and the input has {len(first_vertex)}")
     faces_v = first_vertex[faces_v]
+    faces_vt = first_uv_at_each_place(faces_v, uvs, faces_vt)
 
     chart_ids = compute_chart_ids(faces_v, faces_vt)
     chart_count = int(chart_ids.max() + 1) if len(chart_ids) > 0 else 0
