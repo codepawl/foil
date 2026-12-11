@@ -611,6 +611,28 @@ fn rotate_and_scale_uvs_into(
     (min_x, min_y, max_x, max_y)
 }
 
+/// How far outside a triangle (in barycentric units) a cell centre may sit and still count as
+/// covered. Keeps the mask conservative so neighbouring islands never share a texel.
+const COVERAGE_SLACK: f64 = 0.02 + 1e-9;
+
+/// Sets cells `first_cell..=last_cell` in a row of 64-bit words.
+#[inline]
+fn fill_row_span(row_words: &mut [u64], first_cell: usize, last_cell: usize) {
+    let first_word = first_cell >> 6;
+    let last_word = last_cell >> 6;
+    let low_mask = u64::MAX << (first_cell & 63);
+    let high_mask = u64::MAX >> (63 - (last_cell & 63));
+    if first_word == last_word {
+        row_words[first_word] |= low_mask & high_mask;
+        return;
+    }
+    row_words[first_word] |= low_mask;
+    for word in &mut row_words[first_word + 1..last_word] {
+        *word = u64::MAX;
+    }
+    row_words[last_word] |= high_mask;
+}
+
 fn rasterize_island_bitset(
     rotated_uvs: &[[f64; 2]],
     faces: &[[usize; 3]],
@@ -671,17 +693,30 @@ fn rasterize_island_bitset(
         let mut row_w1 =
             ((p2[0] - x_start_center) * (p0[1] - y_start_center) - (p0[0] - x_start_center) * (p2[1] - y_start_center)) * inv_a2;
 
+        // Each barycentric weight is linear along a row, so the cells that pass the coverage test
+        // form one span. Solve for its ends instead of testing every cell of the bounding box.
+        let last_step = (bx1 - bx0) as f64;
+        let dw2_dx = -(dw0_dx + dw1_dx);
         for cell_y in by0..=by1 {
-            let row_off = cell_y * word_stride;
-            let mut weight_0 = row_w0;
-            let mut weight_1 = row_w1;
-            for cell_x in bx0..=bx1 {
-                let weight_2 = 1.0 - weight_0 - weight_1;
-                if weight_0 >= -0.02 && weight_1 >= -0.02 && weight_2 >= -0.02 {
-                    words[row_off + (cell_x >> 6)] |= 1u64 << (cell_x & 63);
+            let row_w2 = 1.0 - row_w0 - row_w1;
+            let mut span_low = 0.0f64;
+            let mut span_high = last_step;
+            for (row_weight, weight_step) in [(row_w0, dw0_dx), (row_w1, dw1_dx), (row_w2, dw2_dx)] {
+                let slack = row_weight + COVERAGE_SLACK;
+                if weight_step > 0.0 {
+                    span_low = span_low.max(-slack / weight_step);
+                } else if weight_step < 0.0 {
+                    span_high = span_high.min(-slack / weight_step);
+                } else if slack < 0.0 {
+                    span_high = -1.0;
                 }
-                weight_0 += dw0_dx;
-                weight_1 += dw1_dx;
+            }
+            if span_low <= span_high {
+                let first_cell = bx0 + span_low.ceil() as usize;
+                let last_cell = bx0 + span_high.floor() as usize;
+                if first_cell <= last_cell {
+                    fill_row_span(&mut words[cell_y * word_stride..], first_cell, last_cell);
+                }
             }
             row_w0 += dw0_dy;
             row_w1 += dw1_dy;
