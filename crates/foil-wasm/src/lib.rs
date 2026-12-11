@@ -85,7 +85,9 @@ fn unwrap_pack_inner(
         let vertex_b = raw_faces[base + 1] as usize;
         let vertex_c = raw_faces[base + 2] as usize;
         if vertex_a >= vertex_count || vertex_b >= vertex_count || vertex_c >= vertex_count {
-            return write_error_buffer("Face vertex index out of bounds");
+            return write_error_buffer(&format!(
+                "Face {face_index} references a vertex outside 0..{vertex_count}"
+            ));
         }
         faces.push([vertex_a, vertex_b, vertex_c]);
     }
@@ -98,7 +100,9 @@ fn unwrap_pack_inner(
             let vertex_a = raw_seams[base] as usize;
             let vertex_b = raw_seams[base + 1] as usize;
             if vertex_a >= vertex_count || vertex_b >= vertex_count {
-                return write_error_buffer("Forced seam vertex index out of bounds");
+                return write_error_buffer(&format!(
+                    "Forced seam {seam_index} references a vertex outside 0..{vertex_count}"
+                ));
             }
             forced_seams.push([vertex_a, vertex_b]);
         }

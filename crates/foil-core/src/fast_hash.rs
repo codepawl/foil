@@ -20,7 +20,10 @@ impl IndexHasher {
 
 impl Hasher for IndexHasher {
     fn finish(&self) -> u64 {
-        self.state
+        // The multiply leaves the low bits of the state empty for keys that share trailing
+        // zeros (group labels like `id << 16`), and the table picks its bucket from the low
+        // bits. Rotating brings the well-mixed high bits down.
+        self.state.rotate_left(26)
     }
 
     fn write(&mut self, bytes: &[u8]) {

@@ -25,7 +25,7 @@ The tool writes `out.obj` with packed texture coordinates.
 
 | Flag | Default | Effect |
 | --- | ---: | --- |
-| `--margin-px` | `4` | Gap between islands, in pixels of the texture size. |
+| `--margin-px` | `4` | Gap between islands, in pixels of the texture size. The largest gap is 16 pixels at `1024`. |
 | `--res` | `1024` | Texture size that you bake at. `foil` scales the gap to match it. |
 | `--sd-limit` | `4.2` | Stretch limit. `foil` splits an island that stretches more than this value. |
 | `--stats` | none | Path of a JSON file for the chart count and the time of each stage. |
@@ -56,7 +56,7 @@ const result = unwrapAndPack({
 
 | Option | Default | Effect |
 | --- | ---: | --- |
-| `marginPx` | `4` | Gap between islands, in pixels of `resolution`. |
+| `marginPx` | `4` | Gap between islands, in pixels of `resolution`. The largest gap is 16 pixels at `1024`. |
 | `resolution` | `1024` | Texture size that you bake at. |
 | `sdLimit` | `4.2` | Stretch limit before `foil` splits an island. |
 | `fast` | `false` | Preview mode. It casts fewer rays and tries fewer positions for each island. |

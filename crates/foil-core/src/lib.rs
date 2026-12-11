@@ -30,7 +30,8 @@ pub struct UvOutput {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnwrapConfig {
-    /// Gutter between islands, in texels of `resolution`.
+    /// Gutter between islands, in texels of `resolution`. The packer caps it at 16 cells of
+    /// its 1024 grid, which is 16 texels at 1024 and 2 texels at 128.
     pub margin_px: usize,
     /// Texture size the atlas is meant for. Packing always runs on a 1024 grid; this only
     /// converts `margin_px` so the gutter holds at the size you bake at.

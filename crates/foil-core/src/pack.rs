@@ -210,7 +210,11 @@ pub fn pack_charts(
     // The board is always 1024 cells wide. `margin_px` is given in texels of `config.resolution`,
     // so convert it to board cells first: a 4px gutter on a 512px map needs 8 board cells.
     // At the default 1024 this is the exact half-margin: `2 + 2 = 4px` between islands.
-    let margin_cells = (config.margin_px * GRID_SIZE).div_ceil(config.resolution.max(1));
+    // Half-margins above 8 cells are not supported: each cell costs one dilation pass per chart.
+    let margin_cells = config
+        .margin_px
+        .saturating_mul(GRID_SIZE)
+        .div_ceil(config.resolution.max(1));
     let half_margin = margin_cells.div_ceil(2).clamp(1, 8);
 
     let theoretical_max_scale = (0.95 / total_area_2d.max(1e-12)).sqrt();
@@ -347,6 +351,7 @@ pub fn pack_charts(
 ///
 /// Used only when the search finds no scale that fits. It wastes space but never overlaps and
 /// never fails, which matters more for inputs like tens of thousands of loose triangles.
+/// The gap between cells is a fixed share of the cell, so `margin_px` is not honored here.
 fn grid_fallback_placements(
     charts: &[ParameterizedChart],
     base_rotations: &[f64],
