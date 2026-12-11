@@ -131,6 +131,63 @@ fn validate_input(input: &MeshInput) -> Result<(), String> {
     Ok(())
 }
 
+/// Returns a copy of the input moved to the origin and scaled so the farthest used vertex sits
+/// at distance 1 from the bounding-box centre.
+///
+/// The pipeline has absolute tolerances (ray offsets, degenerate-area cutoffs), so without this
+/// the same shape in millimetres and in metres gets different seams. UVs do not depend on the
+/// size of the mesh, so the caller's positions go back into the output unchanged.
+fn normalize_to_unit_size(input: &MeshInput) -> MeshInput {
+    let mut lowest = [f64::INFINITY; 3];
+    let mut highest = [f64::NEG_INFINITY; 3];
+    for face in &input.faces {
+        for &vertex_index in face {
+            let position = input.positions[vertex_index];
+            for axis in 0..3 {
+                lowest[axis] = lowest[axis].min(position[axis]);
+                highest[axis] = highest[axis].max(position[axis]);
+            }
+        }
+    }
+    let centre = [
+        0.5 * lowest[0] + 0.5 * highest[0],
+        0.5 * lowest[1] + 0.5 * highest[1],
+        0.5 * lowest[2] + 0.5 * highest[2],
+    ];
+    let half_extent = (0..3)
+        .map(|axis| 0.5 * highest[axis] - 0.5 * lowest[axis])
+        .fold(0.0_f64, f64::max);
+    if !(half_extent > 0.0 && half_extent.is_finite()) {
+        return input.clone();
+    }
+
+    // Dividing by the half extent first keeps the distance below sqrt(3), so it cannot overflow.
+    let to_box = |position: [f64; 3]| -> [f64; 3] {
+        [
+            (position[0] - centre[0]) / half_extent,
+            (position[1] - centre[1]) / half_extent,
+            (position[2] - centre[2]) / half_extent,
+        ]
+    };
+    let mut farthest_sq = 0.0_f64;
+    for face in &input.faces {
+        for &vertex_index in face {
+            farthest_sq = farthest_sq.max(mesh::norm_sq3(to_box(input.positions[vertex_index])));
+        }
+    }
+    let farthest = farthest_sq.sqrt();
+    if !(farthest > 0.0 && farthest.is_finite()) {
+        return input.clone();
+    }
+
+    let mut normalized = input.clone();
+    for position in &mut normalized.positions {
+        let boxed = to_box(*position);
+        *position = [boxed[0] / farthest, boxed[1] / farthest, boxed[2] / farthest];
+    }
+    normalized
+}
+
 pub fn unwrap_and_pack(
     input: &MeshInput,
     config: &UnwrapConfig,
@@ -141,7 +198,8 @@ pub fn unwrap_and_pack(
     validate_input(input)?;
 
     let mut timer = StageTimer::start();
-    let prepared = mesh::PreparedMesh::from_input(input);
+    let normalized_input = normalize_to_unit_size(input);
+    let prepared = mesh::PreparedMesh::from_input(&normalized_input);
     let prep_ms = timer.elapsed_ms_and_reset();
 
     let effective_rays = if config.fast_mode {
@@ -161,7 +219,8 @@ pub fn unwrap_and_pack(
     let parameterize_ms = timer.elapsed_ms_and_reset();
 
     let chart_count = parameterized_charts.len();
-    let (uv_output, pack_scale) = pack::pack_charts(&prepared, parameterized_charts, config);
+    let (mut uv_output, pack_scale) = pack::pack_charts(&prepared, parameterized_charts, config);
+    uv_output.positions.clone_from(&input.positions);
     let pack_ms = timer.elapsed_ms_and_reset();
 
     Ok((
