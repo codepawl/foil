@@ -1,4 +1,5 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use crate::fast_hash::{HashMap, HashSet};
+use std::collections::{BinaryHeap, VecDeque};
 
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
@@ -113,7 +114,7 @@ fn split_distorted_chart(
     }
 
     let face_count = chart.disk.global_faces.len();
-    let mut global_to_local: HashMap<usize, usize> = HashMap::with_capacity(face_count);
+    let mut global_to_local: HashMap<usize, usize> = HashMap::with_capacity_and_hasher(face_count, Default::default());
     for (local_f, &global_f) in chart.disk.global_faces.iter().enumerate() {
         global_to_local.insert(global_f, local_f);
     }
@@ -154,7 +155,7 @@ fn split_distorted_chart(
     }
     let dist_from_b = dijkstra_faces(&dual_adj, &[end_b]);
 
-    let mut poly_slot_map: HashMap<u32, usize> = HashMap::with_capacity(face_count);
+    let mut poly_slot_map: HashMap<u32, usize> = HashMap::with_capacity_and_hasher(face_count, Default::default());
     let mut poly_members: Vec<Vec<usize>> = Vec::with_capacity(face_count);
     for (local_f, &global_f) in chart.disk.global_faces.iter().enumerate() {
         let poly_id = mesh.face_groups[global_f];
@@ -218,26 +219,46 @@ fn split_distorted_chart(
     Some((part_a, part_b))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct FaceDistance {
+    distance: f64,
+    face: usize,
+}
+
+impl Eq for FaceDistance {}
+
+impl Ord for FaceDistance {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        // Reversed so `BinaryHeap` pops the nearest face first.
+        other
+            .distance
+            .total_cmp(&self.distance)
+            .then_with(|| other.face.cmp(&self.face))
+    }
+}
+
+impl PartialOrd for FaceDistance {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 fn dijkstra_faces(adj: &[Vec<(usize, f64)>], seeds: &[usize]) -> Vec<f64> {
     let mut dist = vec![f64::INFINITY; adj.len()];
-    let mut queue = VecDeque::new();
-    let mut in_queue = vec![false; adj.len()];
+    let mut heap = BinaryHeap::with_capacity(adj.len());
     for &seed in seeds {
         dist[seed] = 0.0;
-        in_queue[seed] = true;
-        queue.push_back(seed);
+        heap.push(FaceDistance { distance: 0.0, face: seed });
     }
-    while let Some(current_face) = queue.pop_front() {
-        in_queue[current_face] = false;
-        let current_dist = dist[current_face];
-        for &(next_face, weight) in &adj[current_face] {
-            let candidate = current_dist + weight;
+    while let Some(FaceDistance { distance, face }) = heap.pop() {
+        if distance > dist[face] {
+            continue;
+        }
+        for &(next_face, weight) in &adj[face] {
+            let candidate = distance + weight;
             if candidate < dist[next_face] {
                 dist[next_face] = candidate;
-                if !in_queue[next_face] {
-                    in_queue[next_face] = true;
-                    queue.push_back(next_face);
-                }
+                heap.push(FaceDistance { distance: candidate, face: next_face });
             }
         }
     }
@@ -351,6 +372,8 @@ fn parameterize_single_disk_inner(disk: &ChartDisk, guard_boundary: bool) -> Par
     finalize_chart_metrics(disk, uvs, &frames, total_3d_area)
 }
 
+const NO_SLOT: usize = usize::MAX;
+
 struct SlimPcgScratch {
     inv_diag: Vec<[[f64; 2]; 2]>,
     matrix_vec: Vec<[f64; 2]>,
@@ -425,6 +448,32 @@ fn slim_optimize(
     }
     drop(neighbor_sets);
 
+    // Where each off-diagonal block of a face lands in `off_blocks`, resolved once instead of
+    // with a binary search per corner pair on every SLIM iteration.
+    let mut face_off_slots: Vec<[[usize; 3]; 3]> = Vec::with_capacity(valid_faces.len());
+    for &face_index in &valid_faces {
+        let face = disk.local_faces[face_index];
+        let mut slots = [[NO_SLOT; 3]; 3];
+        for corner_first in 0..3 {
+            let vert_first = face[corner_first];
+            if vert_first == 0 {
+                continue;
+            }
+            let row_start = row_offsets[vert_first];
+            let row_cols = &col_indices[row_start..row_offsets[vert_first + 1]];
+            for corner_second in 0..3 {
+                let vert_second = face[corner_second];
+                if vert_second == vert_first || vert_second == 0 {
+                    continue;
+                }
+                if let Ok(slot) = row_cols.binary_search(&vert_second) {
+                    slots[corner_first][corner_second] = row_start + slot;
+                }
+            }
+        }
+        face_off_slots.push(slots);
+    }
+
     let mut diag_blocks = vec![[[0.0, 0.0], [0.0, 0.0]]; vert_count];
     let mut off_blocks = vec![[[0.0, 0.0], [0.0, 0.0]]; total_off_slots];
     let mut rhs = vec![[0.0, 0.0]; vert_count];
@@ -446,7 +495,7 @@ fn slim_optimize(
             rhs[vert_i][1] = reg * uvs[vert_i][1];
         }
 
-        for &face_index in &valid_faces {
+        for (&face_index, off_slots) in valid_faces.iter().zip(face_off_slots.iter()) {
             let face = disk.local_faces[face_index];
             let frame = &frames[face_index];
             let jac = compute_jacobian(uvs, &face, frame);
@@ -468,9 +517,6 @@ fn slim_optimize(
                 rhs[vert_first][1] +=
                     area * (weight_mat[0][1] * rot_grad[0] + weight_mat[1][1] * rot_grad[1]);
 
-                let row_cols = &col_indices[row_offsets[vert_first]..row_offsets[vert_first + 1]];
-                let row_start = row_offsets[vert_first];
-
                 for corner_second in 0..3 {
                     let vert_second = face[corner_second];
                     let grad_second = frame.grad[corner_second];
@@ -489,8 +535,8 @@ fn slim_optimize(
                         // Pin vertex 0 cleanly into RHS while preserving SPD symmetry.
                         rhs[vert_first][0] -= block[0][0] * uvs[0][0] + block[0][1] * uvs[0][1];
                         rhs[vert_first][1] -= block[1][0] * uvs[0][0] + block[1][1] * uvs[0][1];
-                    } else if let Ok(slot) = row_cols.binary_search(&vert_second) {
-                        let off_slot = &mut off_blocks[row_start + slot];
+                    } else if off_slots[corner_first][corner_second] != NO_SLOT {
+                        let off_slot = &mut off_blocks[off_slots[corner_first][corner_second]];
                         off_slot[0][0] += block[0][0];
                         off_slot[0][1] += block[0][1];
                         off_slot[1][0] += block[1][0];
@@ -647,31 +693,37 @@ fn solve_block_jacobi_pcg_csr(
         };
     }
 
-    let mat_vec = |vec_in: &[[f64; 2]], vec_out: &mut [[f64; 2]]| {
-        for row in 0..vert_count {
-            let diag_block = diag_blocks[row];
-            let mut acc_x = diag_block[0][0] * vec_in[row][0] + diag_block[0][1] * vec_in[row][1];
-            let mut acc_y = diag_block[1][0] * vec_in[row][0] + diag_block[1][1] * vec_in[row][1];
-            let row_start = row_offsets[row];
-            let row_end = row_offsets[row + 1];
-            for slot in row_start..row_end {
-                let col = col_indices[slot];
-                let off = off_blocks[slot];
-                acc_x += off[0][0] * vec_in[col][0] + off[0][1] * vec_in[col][1];
-                acc_y += off[1][0] * vec_in[col][0] + off[1][1] * vec_in[col][1];
+    // Writes `matrix * vec_in` to `vec_out` and returns `vec_in . vec_out`. Every sum keeps the
+    // row order of the separate loops it replaced, so results stay bit-identical.
+    let mat_vec = |vec_in: &[[f64; 2]], vec_out: &mut [[f64; 2]]| -> f64 {
+        let mut dot = 0.0f64;
+        let rows = vec_out.iter_mut().zip(diag_blocks).zip(vec_in).zip(row_offsets.windows(2));
+        for (((out, diag_block), own), row_range) in rows {
+            let mut acc_x = diag_block[0][0] * own[0] + diag_block[0][1] * own[1];
+            let mut acc_y = diag_block[1][0] * own[0] + diag_block[1][1] * own[1];
+            let row_cols = &col_indices[row_range[0]..row_range[1]];
+            let row_blocks = &off_blocks[row_range[0]..row_range[1]];
+            for (&col, off) in row_cols.iter().zip(row_blocks) {
+                let other = vec_in[col];
+                acc_x += off[0][0] * other[0] + off[0][1] * other[1];
+                acc_y += off[1][0] * other[0] + off[1][1] * other[1];
             }
-            vec_out[row] = [acc_x, acc_y];
+            *out = [acc_x, acc_y];
+            dot += own[0] * acc_x + own[1] * acc_y;
         }
+        dot
     };
 
     mat_vec(&scratch.solution, &mut scratch.matrix_vec);
 
     let mut rhs_norm_sq = 0.0f64;
     let mut rz_old = 0.0f64;
+    let mut res_norm_sq = 0.0f64;
     for row in 0..vert_count {
         let res_x = rhs[row][0] - scratch.matrix_vec[row][0];
         let res_y = rhs[row][1] - scratch.matrix_vec[row][1];
         scratch.residual[row] = [res_x, res_y];
+        res_norm_sq += res_x * res_x + res_y * res_y;
         rhs_norm_sq += rhs[row][0] * rhs[row][0] + rhs[row][1] * rhs[row][1];
         let inv = scratch.inv_diag[row];
         let pre_x = inv[0][0] * res_x + inv[0][1] * res_y;
@@ -684,31 +736,23 @@ fn solve_block_jacobi_pcg_csr(
     let stop_sq = tol * tol * rhs_norm_sq.max(1e-16);
 
     for _iter in 0..max_iters {
-        let res_norm_sq: f64 = scratch
-            .residual
-            .iter()
-            .map(|res_pt| res_pt[0] * res_pt[0] + res_pt[1] * res_pt[1])
-            .sum();
         if res_norm_sq <= stop_sq || !rz_old.is_finite() || rz_old.abs() <= 1e-30 {
             break;
         }
-        mat_vec(&scratch.direction_vec, &mut scratch.matrix_dir_vec);
-        let mut dir_ap = 0.0f64;
-        for row in 0..vert_count {
-            dir_ap += scratch.direction_vec[row][0] * scratch.matrix_dir_vec[row][0]
-                + scratch.direction_vec[row][1] * scratch.matrix_dir_vec[row][1];
-        }
+        let dir_ap = mat_vec(&scratch.direction_vec, &mut scratch.matrix_dir_vec);
         if dir_ap <= 1e-30 || !dir_ap.is_finite() {
             break;
         }
         let alpha = rz_old / dir_ap;
         let mut rz_new = 0.0f64;
+        res_norm_sq = 0.0;
         for row in 0..vert_count {
             scratch.solution[row][0] += alpha * scratch.direction_vec[row][0];
             scratch.solution[row][1] += alpha * scratch.direction_vec[row][1];
             let res_x = scratch.residual[row][0] - alpha * scratch.matrix_dir_vec[row][0];
             let res_y = scratch.residual[row][1] - alpha * scratch.matrix_dir_vec[row][1];
             scratch.residual[row] = [res_x, res_y];
+            res_norm_sq += res_x * res_x + res_y * res_y;
             let inv = scratch.inv_diag[row];
             let pre_x = inv[0][0] * res_x + inv[0][1] * res_y;
             let pre_y = inv[1][0] * res_x + inv[1][1] * res_y;
@@ -818,7 +862,7 @@ fn tutte_initialize_pcg(disk: &ChartDisk) -> Vec<[f64; 2]> {
     }
 
     let mut adj: Vec<Vec<(usize, f64)>> = vec![Vec::new(); vert_count];
-    let mut seen_edges: HashSet<(usize, usize)> = HashSet::new();
+    let mut seen_edges: HashSet<(usize, usize)> = HashSet::default();
     for face in &disk.local_faces {
         for corner in 0..3 {
             let va = face[corner];
@@ -1088,7 +1132,7 @@ fn try_isometric_strip_unfold(disk: &ChartDisk, frames: &[TriFrame]) -> Option<V
         return None;
     }
 
-    let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
     for (fi, face) in disk.local_faces.iter().enumerate() {
         for corner in 0..3 {
             let va = face[corner];

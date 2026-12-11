@@ -1,7 +1,7 @@
 [project]
 name = "foil-bench"
 version = "0.1.0"
-description = "Benchmark harness and visual QA for foil"
+description = "Benchmark and comparison pictures for foil"
 requires-python = ">=3.13"
 dependencies = [
     "matplotlib>=3.10",

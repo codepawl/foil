@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod fast_hash;
 pub mod bvh;
 pub mod mesh;
 pub mod pack;
@@ -29,7 +30,11 @@ pub struct UvOutput {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnwrapConfig {
+    /// Gutter between islands, in texels of `resolution`. The packer caps it at 16 cells of
+    /// its 1024 grid, which is 16 texels at 1024 and 2 texels at 128.
     pub margin_px: usize,
+    /// Texture size the atlas is meant for. Packing always runs on a 1024 grid; this only
+    /// converts `margin_px` so the gutter holds at the size you bake at.
     pub resolution: usize,
     pub sd_limit: f64,
     pub rays_per_edge: usize,
@@ -99,6 +104,33 @@ impl StageTimer {
     }
 }
 
+/// Rejects input the pipeline cannot handle, with a message that names the offending element.
+fn validate_input(input: &MeshInput) -> Result<(), String> {
+    let vertex_count = input.positions.len();
+    for (vertex_index, position) in input.positions.iter().enumerate() {
+        if !position.iter().all(|coordinate| coordinate.is_finite()) {
+            return Err(format!(
+                "Vertex {vertex_index} has a NaN or infinite coordinate; pass finite positions"
+            ));
+        }
+    }
+    for (face_index, face) in input.faces.iter().enumerate() {
+        if face.iter().any(|&vertex_index| vertex_index >= vertex_count) {
+            return Err(format!(
+                "Face {face_index} references a vertex outside 0..{vertex_count}"
+            ));
+        }
+    }
+    for (seam_index, seam) in input.forced_seams.iter().enumerate() {
+        if seam.iter().any(|&vertex_index| vertex_index >= vertex_count) {
+            return Err(format!(
+                "Forced seam {seam_index} references a vertex outside 0..{vertex_count}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn unwrap_and_pack(
     input: &MeshInput,
     config: &UnwrapConfig,
@@ -106,6 +138,7 @@ pub fn unwrap_and_pack(
     if input.positions.is_empty() || input.faces.is_empty() {
         return Err("Input mesh has no vertices or faces".to_string());
     }
+    validate_input(input)?;
 
     let mut timer = StageTimer::start();
     let prepared = mesh::PreparedMesh::from_input(input);

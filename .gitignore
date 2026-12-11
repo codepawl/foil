@@ -10,4 +10,5 @@ data/meshes/*.obj
 data/meshes/*.glb
 out/xatlas/
 out/seam-uv/
+out/foil/
 out/qa/

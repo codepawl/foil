@@ -112,6 +112,16 @@ impl BoardState {
 
     #[inline]
     fn fits(&self, mask: &RasterMask, gx: usize, gy: usize) -> bool {
+        self.blocked_advance(mask, gx, gy) == 0
+    }
+
+    /// Returns 0 when the mask fits at `(gx, gy)`. Otherwise returns how many cells to the right
+    /// are certain to collide as well, so the caller can jump past them.
+    ///
+    /// The jump comes from one colliding board cell: while the mask keeps a set cell over it,
+    /// the placement stays blocked, so the run of set mask cells left of the hit can be skipped.
+    #[inline]
+    fn blocked_advance(&self, mask: &RasterMask, gx: usize, gy: usize) -> usize {
         if mask.width_cells >= 16 && mask.height_cells >= 16 {
             let block_x = (gx + 8) >> 4;
             let block_y = (gy + 8) >> 4;
@@ -119,7 +129,7 @@ impl BoardState {
                 && block_y < COARSE_GRID
                 && (self.coarse_full[block_y] & (1u64 << block_x)) != 0
             {
-                return false;
+                return 1;
             }
         }
 
@@ -129,8 +139,9 @@ impl BoardState {
         if bit_shift == 0 {
             for &(row, word_col, word) in &mask.non_zero_words {
                 let board_row = (gy + row) * WORDS_PER_ROW;
-                if (self.rows[board_row + word_shift + word_col] & word) != 0 {
-                    return false;
+                let hit = self.rows[board_row + word_shift + word_col] & word;
+                if hit != 0 {
+                    return set_run_below(word, 63 - hit.leading_zeros() as usize);
                 }
             }
         } else {
@@ -138,19 +149,29 @@ impl BoardState {
             for &(row, word_col, word) in &mask.non_zero_words {
                 let board_row = (gy + row) * WORDS_PER_ROW;
                 let board_col = word_shift + word_col;
-                if (self.rows[board_row + board_col] & (word << bit_shift)) != 0 {
-                    return false;
+                let lower_hit = self.rows[board_row + board_col] & (word << bit_shift);
+                if lower_hit != 0 {
+                    let mask_bit = 63 - lower_hit.leading_zeros() as usize - bit_shift;
+                    return set_run_below(word, mask_bit);
                 }
                 let upper = word >> inv_shift;
                 if upper != 0 && board_col + 1 < WORDS_PER_ROW {
-                    if (self.rows[board_row + board_col + 1] & upper) != 0 {
-                        return false;
+                    let upper_hit = self.rows[board_row + board_col + 1] & upper;
+                    if upper_hit != 0 {
+                        let mask_bit = 63 - upper_hit.leading_zeros() as usize + inv_shift;
+                        return set_run_below(word, mask_bit);
                     }
                 }
             }
         }
-        true
+        0
     }
+}
+
+/// Length of the run of set bits in `word` that ends at `bit` and extends toward bit 0.
+#[inline]
+fn set_run_below(word: u64, bit: usize) -> usize {
+    (!(word << (63 - bit))).leading_zeros() as usize
 }
 
 pub fn pack_charts(
@@ -186,8 +207,15 @@ pub fn pack_charts(
             .unwrap_or(Ordering::Equal)
     });
 
-    // Exact half-margin on 1024x1024 board: adjacent islands have `2 + 2 = 4px` exact gutter.
-    let half_margin = config.margin_px.div_ceil(2).clamp(1, 8);
+    // The board is always 1024 cells wide. `margin_px` is given in texels of `config.resolution`,
+    // so convert it to board cells first: a 4px gutter on a 512px map needs 8 board cells.
+    // At the default 1024 this is the exact half-margin: `2 + 2 = 4px` between islands.
+    // Half-margins above 8 cells are not supported: each cell costs one dilation pass per chart.
+    let margin_cells = config
+        .margin_px
+        .saturating_mul(GRID_SIZE)
+        .div_ceil(config.resolution.max(1));
+    let half_margin = margin_cells.div_ceil(2).clamp(1, 8);
 
     let theoretical_max_scale = (0.95 / total_area_2d.max(1e-12)).sqrt();
     let initial_probe = 0.78 * theoretical_max_scale;
@@ -260,6 +288,15 @@ pub fn pack_charts(
         }
     }
 
+    // No scale fits when there are more charts than the board has room for, or when a chart has
+    // no area to size it by. Fall back to one grid cell per chart so the result is still valid.
+    if best_placements.len() != charts.len() {
+        let (grid_scale, grid_placements) =
+            grid_fallback_placements(&charts, &base_rotations, &mut rotated_scratch);
+        best_scale = grid_scale;
+        best_placements = grid_placements;
+    }
+
     let mut placement_by_chart: Vec<Option<&PlacedChart>> = vec![None; charts.len()];
     for placed in &best_placements {
         placement_by_chart[placed.chart_index] = Some(placed);
@@ -269,7 +306,9 @@ pub fn pack_charts(
     let mut out_face_uvs: Vec<[usize; 3]> = vec![[0, 0, 0]; mesh.original_faces.len()];
 
     for (chart_index, chart) in charts.iter().enumerate() {
-        let placed = placement_by_chart[chart_index].unwrap();
+        let Some(placed) = placement_by_chart[chart_index] else {
+            continue;
+        };
         let uv_offset = out_uvs.len();
         let cos_a = placed.rotation_rad.cos();
         let sin_a = placed.rotation_rad.sin();
@@ -306,6 +345,53 @@ pub fn pack_charts(
         },
         total_packed_area,
     )
+}
+
+/// Lays charts out one per cell of a square grid, all at one shared scale.
+///
+/// Used only when the search finds no scale that fits. It wastes space but never overlaps and
+/// never fails, which matters more for inputs like tens of thousands of loose triangles.
+/// The gap between cells is a fixed share of the cell, so `margin_px` is not honored here.
+fn grid_fallback_placements(
+    charts: &[ParameterizedChart],
+    base_rotations: &[f64],
+    rotated_scratch: &mut Vec<[f64; 2]>,
+) -> (f64, Vec<PlacedChart>) {
+    let columns = (charts.len() as f64).sqrt().ceil().max(1.0) as usize;
+    let cell_size = 1.0 / columns as f64;
+    let cell_padding = 0.1 * cell_size;
+
+    let mut largest_extent = 0.0f64;
+    for (chart, &rotation) in charts.iter().zip(base_rotations.iter()) {
+        let (min_x, min_y, max_x, max_y) =
+            rotate_and_scale_uvs_into(&chart.uvs, rotation, 1.0, rotated_scratch);
+        let extent = (max_x - min_x).max(max_y - min_y);
+        if extent.is_finite() {
+            largest_extent = largest_extent.max(extent);
+        }
+    }
+    let scale = if largest_extent > 1e-12 {
+        (cell_size - 2.0 * cell_padding) / largest_extent
+    } else {
+        1.0
+    };
+
+    let mut placements = Vec::with_capacity(charts.len());
+    for (chart_index, (chart, &rotation)) in charts.iter().zip(base_rotations.iter()).enumerate() {
+        let (min_x, min_y, _, _) =
+            rotate_and_scale_uvs_into(&chart.uvs, rotation, scale, rotated_scratch);
+        let column = chart_index % columns;
+        let row = chart_index / columns;
+        placements.push(PlacedChart {
+            chart_index,
+            rotation_rad: rotation,
+            min_x: if min_x.is_finite() { min_x } else { 0.0 },
+            min_y: if min_y.is_finite() { min_y } else { 0.0 },
+            offset_u: column as f64 * cell_size + cell_padding,
+            offset_v: row as f64 * cell_size + cell_padding,
+        });
+    }
+    (scale, placements)
 }
 
 const ANGLES_8: [f64; 8] = [
@@ -484,11 +570,12 @@ fn find_fit(
                         gx += advance;
                         continue;
                     }
-                    if board.fits(mask, gx, gy) {
+                    let blocked = board.blocked_advance(mask, gx, gy);
+                    if blocked == 0 {
                         let score = (gx + mask.width_cells).max(gy + mask.height_cells) * 4 + gy + gx;
                         return Some((gx, gy, score));
                     }
-                    gx += step;
+                    gx += blocked.div_ceil(step) * step;
                 }
                 gy += step;
             }
@@ -527,11 +614,12 @@ fn find_fit(
                 gx += advance;
                 continue;
             }
-            if board.fits(mask, gx, gy) {
+            let blocked = board.blocked_advance(mask, gx, gy);
+            if blocked == 0 {
                 best = Some((gx, gy, score));
                 break;
             }
-            gx += step;
+            gx += blocked.div_ceil(step) * step;
         }
         gy += step;
     }
@@ -586,6 +674,28 @@ fn rotate_and_scale_uvs_into(
         out.push([rot_x, rot_y]);
     }
     (min_x, min_y, max_x, max_y)
+}
+
+/// How far outside a triangle (in barycentric units) a cell centre may sit and still count as
+/// covered. Keeps the mask conservative so neighbouring islands never share a texel.
+const COVERAGE_SLACK: f64 = 0.02 + 1e-9;
+
+/// Sets cells `first_cell..=last_cell` in a row of 64-bit words.
+#[inline]
+fn fill_row_span(row_words: &mut [u64], first_cell: usize, last_cell: usize) {
+    let first_word = first_cell >> 6;
+    let last_word = last_cell >> 6;
+    let low_mask = u64::MAX << (first_cell & 63);
+    let high_mask = u64::MAX >> (63 - (last_cell & 63));
+    if first_word == last_word {
+        row_words[first_word] |= low_mask & high_mask;
+        return;
+    }
+    row_words[first_word] |= low_mask;
+    for word in &mut row_words[first_word + 1..last_word] {
+        *word = u64::MAX;
+    }
+    row_words[last_word] |= high_mask;
 }
 
 fn rasterize_island_bitset(
@@ -648,17 +758,30 @@ fn rasterize_island_bitset(
         let mut row_w1 =
             ((p2[0] - x_start_center) * (p0[1] - y_start_center) - (p0[0] - x_start_center) * (p2[1] - y_start_center)) * inv_a2;
 
+        // Each barycentric weight is linear along a row, so the cells that pass the coverage test
+        // form one span. Solve for its ends instead of testing every cell of the bounding box.
+        let last_step = (bx1 - bx0) as f64;
+        let dw2_dx = -(dw0_dx + dw1_dx);
         for cell_y in by0..=by1 {
-            let row_off = cell_y * word_stride;
-            let mut weight_0 = row_w0;
-            let mut weight_1 = row_w1;
-            for cell_x in bx0..=bx1 {
-                let weight_2 = 1.0 - weight_0 - weight_1;
-                if weight_0 >= -0.02 && weight_1 >= -0.02 && weight_2 >= -0.02 {
-                    words[row_off + (cell_x >> 6)] |= 1u64 << (cell_x & 63);
+            let row_w2 = 1.0 - row_w0 - row_w1;
+            let mut span_low = 0.0f64;
+            let mut span_high = last_step;
+            for (row_weight, weight_step) in [(row_w0, dw0_dx), (row_w1, dw1_dx), (row_w2, dw2_dx)] {
+                let slack = row_weight + COVERAGE_SLACK;
+                if weight_step > 0.0 {
+                    span_low = span_low.max(-slack / weight_step);
+                } else if weight_step < 0.0 {
+                    span_high = span_high.min(-slack / weight_step);
+                } else if slack < 0.0 {
+                    span_high = -1.0;
                 }
-                weight_0 += dw0_dx;
-                weight_1 += dw1_dx;
+            }
+            if span_low <= span_high {
+                let first_cell = bx0 + span_low.ceil() as usize;
+                let last_cell = bx0 + span_high.floor() as usize;
+                if first_cell <= last_cell {
+                    fill_row_span(&mut words[cell_y * word_stride..], first_cell, last_cell);
+                }
             }
             row_w0 += dw0_dy;
             row_w1 += dw1_dy;
