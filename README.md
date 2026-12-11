@@ -84,7 +84,7 @@ We ran `foil` and `xatlas 0.0.11` on the same 12 meshes. The set has organic mod
 | Seam visibility (lower is better) | 0.682 | 0.674 |
 | Seams on creases | 75.6% | 64.1% |
 | Stretch, mean (95th percentile) | 2.015 (2.101) | 2.071 (2.370) |
-| Time for each mesh | 479.9 ms | 255.0 ms |
+| Time for each mesh | 533.7 ms | 255.0 ms |
 
 `foil` uses more of the atlas, runs faster and has less overlap. Chart count and seam length are close. `xatlas` puts more seams on creases and stretches a little less.
 
