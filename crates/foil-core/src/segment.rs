@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
+use crate::fast_hash::{HashMap, HashSet};
+use std::collections::{BinaryHeap, VecDeque};
 
 use crate::mesh::{add3, dot3, norm_sq3, scale3, PreparedMesh};
 
@@ -230,7 +231,7 @@ fn split_by_normal_cone(
     is_interior_manifold: &[bool],
 ) -> Vec<Vec<usize>> {
     let group_set: HashSet<usize> = group.iter().copied().collect();
-    let mut visited: HashSet<usize> = HashSet::with_capacity(group.len());
+    let mut visited: HashSet<usize> = HashSet::with_capacity_and_hasher(group.len(), Default::default());
     let mut ordered = group.to_vec();
     ordered.sort_by(|&a_id, &b_id| {
         mesh.face_areas[b_id]
@@ -292,7 +293,7 @@ pub fn cut_group_to_disks(
         return Vec::new();
     }
     let group_set: HashSet<usize> = group_faces.iter().copied().collect();
-    let mut seen: HashSet<usize> = HashSet::with_capacity(group_faces.len());
+    let mut seen: HashSet<usize> = HashSet::with_capacity_and_hasher(group_faces.len(), Default::default());
     let mut components: Vec<Vec<usize>> = Vec::new();
 
     for &seed in group_faces {
@@ -349,20 +350,20 @@ fn make_single_disk_or_split(
             local_faces: vec![[0, 1, 2]],
             local_to_global_vert: global_tri.to_vec(),
             boundary_loop: vec![0, 1, 2],
-            local_edge_cut_costs: HashMap::new(),
+            local_edge_cut_costs: HashMap::default(),
         }]);
     }
 
-    let mut face_to_local: HashMap<usize, usize> = HashMap::with_capacity(comp_faces.len());
+    let mut face_to_local: HashMap<usize, usize> = HashMap::with_capacity_and_hasher(comp_faces.len(), Default::default());
     for (local_id, &global_face) in comp_faces.iter().enumerate() {
         face_to_local.insert(global_face, local_id);
     }
 
     // Collect chart-internal edges (both faces in comp_faces) and chart boundary edges.
     let mut interior_edges: Vec<(usize, usize, usize, f64)> = Vec::new();
-    let mut interior_edge_set: HashSet<usize> = HashSet::new();
+    let mut interior_edge_set: HashSet<usize> = HashSet::default();
     let mut forced_cut_edges: Vec<usize> = Vec::new();
-    let mut pinned_verts: HashSet<usize> = HashSet::new();
+    let mut pinned_verts: HashSet<usize> = HashSet::default();
 
     for (local_f, &global_f) in comp_faces.iter().enumerate() {
         for corner in 0..3 {
@@ -393,7 +394,7 @@ fn make_single_disk_or_split(
         second.3.partial_cmp(&first.3).unwrap_or(Ordering::Equal)
     });
     let mut dsu = DisjointSet::new(comp_faces.len());
-    let mut cut_edge_ids: HashSet<usize> = HashSet::new();
+    let mut cut_edge_ids: HashSet<usize> = HashSet::default();
     for &(edge_id, face_a, face_b, _) in &interior_edges {
         if !dsu.union(face_a, face_b) {
             cut_edge_ids.insert(edge_id);
@@ -406,7 +407,7 @@ fn make_single_disk_or_split(
     // If the component is completely closed (no boundary vertices), seed a short low-cost slit
     // on the lowest-visibility/cheapest edge path and pin its two endpoints so pruning preserves it.
     if pinned_verts.is_empty() && !interior_edges.is_empty() {
-        let mut cheap_adj: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+        let mut cheap_adj: HashMap<usize, Vec<(usize, usize)>> = HashMap::default();
         for &(edge_id, _, _, _) in &interior_edges {
             let edge = &mesh.edges[edge_id];
             cheap_adj.entry(edge.vertex_a).or_default().push((edge.vertex_b, edge_id));
@@ -457,7 +458,7 @@ fn make_single_disk_or_split(
 
     // Prune leaf vertices of cut-graph that are not pinned.
     loop {
-        let mut degree: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut degree: HashMap<usize, Vec<usize>> = HashMap::default();
         for &eid in &cut_edge_ids {
             let edge = &mesh.edges[eid];
             degree.entry(edge.vertex_a).or_default().push(eid);
@@ -602,7 +603,7 @@ fn materialize_cut_chart(
         }
     }
 
-    let mut root_to_local_vert: HashMap<usize, usize> = HashMap::new();
+    let mut root_to_local_vert: HashMap<usize, usize> = HashMap::default();
     let mut local_positions = Vec::new();
     let mut local_to_global_vert = Vec::new();
     let mut local_faces = Vec::with_capacity(face_count);
@@ -627,10 +628,10 @@ fn materialize_cut_chart(
     }
 
     // Build boundary half-edges and edge count on the materialized chart.
-    let mut edge_counts: HashMap<(usize, usize), usize> = HashMap::new();
-    let mut edge_global_id: HashMap<(usize, usize), usize> = HashMap::new();
-    let mut local_edge_cut_costs: HashMap<(usize, usize), f64> = HashMap::new();
-    let mut directed_half_edges: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut edge_counts: HashMap<(usize, usize), usize> = HashMap::default();
+    let mut edge_global_id: HashMap<(usize, usize), usize> = HashMap::default();
+    let mut local_edge_cut_costs: HashMap<(usize, usize), f64> = HashMap::default();
+    let mut directed_half_edges: HashMap<(usize, usize), usize> = HashMap::default();
 
     for (local_f, tri) in local_faces.iter().enumerate() {
         let global_f = comp_faces[local_f];
@@ -651,7 +652,7 @@ fn materialize_cut_chart(
     let euler = vert_count as isize - edge_count as isize + face_count as isize;
 
     // Boundary directed edges: (va -> vb) where edge_counts[(min,max)] == 1.
-    let mut boundary_next: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut boundary_next: HashMap<usize, Vec<usize>> = HashMap::default();
     let mut boundary_edge_count = 0usize;
     for tri in &local_faces {
         for corner in 0..3 {
@@ -705,7 +706,7 @@ fn materialize_cut_chart(
     }
 
     // Trace all boundary loops cleanly.
-    let mut visited_bnd: HashSet<usize> = HashSet::new();
+    let mut visited_bnd: HashSet<usize> = HashSet::default();
     let mut loops: Vec<Vec<usize>> = Vec::new();
     let mut start_verts: Vec<usize> = boundary_next.keys().copied().collect();
     start_verts.sort_unstable();
@@ -744,7 +745,7 @@ fn materialize_cut_chart(
     // Multiple boundary loops: connect loop 0 to any other loop via shortest cut-cost path on interior edges.
     if loops.len() > 1 {
         let mut loop0_set: HashSet<usize> = loops[0].iter().copied().collect();
-        let mut other_set: HashSet<usize> = HashSet::new();
+        let mut other_set: HashSet<usize> = HashSet::default();
         for other_loop in &loops[1..] {
             other_set.extend(other_loop.iter().copied());
         }
@@ -885,7 +886,7 @@ pub fn split_faces_bfs(
     comp_faces: &[usize],
     face_to_local: &HashMap<usize, usize>,
 ) -> (Vec<usize>, Vec<usize>) {
-    let mut group_to_locals: HashMap<u32, Vec<usize>> = HashMap::with_capacity(comp_faces.len());
+    let mut group_to_locals: HashMap<u32, Vec<usize>> = HashMap::with_capacity_and_hasher(comp_faces.len(), Default::default());
     for (local_f, &global_f) in comp_faces.iter().enumerate() {
         group_to_locals
             .entry(mesh.face_groups[global_f])

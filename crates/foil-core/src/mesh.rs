@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use crate::fast_hash::{HashMap, HashSet};
 
 use crate::MeshInput;
 
@@ -112,7 +112,7 @@ impl PreparedMesh {
 
         // Collect all half-edges on original vertex indices to resolve non-manifold edges.
         let mut raw_edge_incidents: HashMap<(usize, usize), Vec<(usize, usize, bool)>> =
-            HashMap::with_capacity(face_count * 2);
+            HashMap::with_capacity_and_hasher(face_count * 2, Default::default());
         for (face_index, face) in original_faces.iter().enumerate() {
             for corner in 0..3 {
                 let va = face[corner];
@@ -180,7 +180,7 @@ impl PreparedMesh {
                 continue;
             }
             let incident_set: HashSet<usize> = incident_faces.iter().copied().collect();
-            let mut visited: HashSet<usize> = HashSet::with_capacity(incident_faces.len());
+            let mut visited: HashSet<usize> = HashSet::with_capacity_and_hasher(incident_faces.len(), Default::default());
             for &seed_face in incident_faces {
                 if visited.contains(&seed_face) {
                     continue;
@@ -212,7 +212,7 @@ impl PreparedMesh {
         }
 
         // Recompute clean manifold edges & dihedral angles on manifold_faces.
-        let mut edge_map: HashMap<(usize, usize), usize> = HashMap::with_capacity(face_count * 2);
+        let mut edge_map: HashMap<(usize, usize), usize> = HashMap::with_capacity_and_hasher(face_count * 2, Default::default());
         let mut edge_incidents: Vec<Vec<(usize, usize)>> = Vec::new();
         let mut face_edge_indices = vec![[0usize; 3]; face_count];
 
@@ -241,7 +241,7 @@ impl PreparedMesh {
         };
 
         let mut forced_seam_set: HashSet<(usize, usize)> =
-            HashSet::with_capacity(input.forced_seams.len());
+            HashSet::with_capacity_and_hasher(input.forced_seams.len(), Default::default());
         for &[vert_a, vert_b] in &input.forced_seams {
             if vert_a != vert_b {
                 let key = if vert_a <= vert_b {

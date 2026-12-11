@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod fast_hash;
 pub mod bvh;
 pub mod mesh;
 pub mod pack;

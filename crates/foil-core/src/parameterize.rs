@@ -1,4 +1,5 @@
-use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
+use crate::fast_hash::{HashMap, HashSet};
+use std::collections::{BinaryHeap, VecDeque};
 
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
@@ -113,7 +114,7 @@ fn split_distorted_chart(
     }
 
     let face_count = chart.disk.global_faces.len();
-    let mut global_to_local: HashMap<usize, usize> = HashMap::with_capacity(face_count);
+    let mut global_to_local: HashMap<usize, usize> = HashMap::with_capacity_and_hasher(face_count, Default::default());
     for (local_f, &global_f) in chart.disk.global_faces.iter().enumerate() {
         global_to_local.insert(global_f, local_f);
     }
@@ -154,7 +155,7 @@ fn split_distorted_chart(
     }
     let dist_from_b = dijkstra_faces(&dual_adj, &[end_b]);
 
-    let mut poly_slot_map: HashMap<u32, usize> = HashMap::with_capacity(face_count);
+    let mut poly_slot_map: HashMap<u32, usize> = HashMap::with_capacity_and_hasher(face_count, Default::default());
     let mut poly_members: Vec<Vec<usize>> = Vec::with_capacity(face_count);
     for (local_f, &global_f) in chart.disk.global_faces.iter().enumerate() {
         let poly_id = mesh.face_groups[global_f];
@@ -863,7 +864,7 @@ fn tutte_initialize_pcg(disk: &ChartDisk) -> Vec<[f64; 2]> {
     }
 
     let mut adj: Vec<Vec<(usize, f64)>> = vec![Vec::new(); vert_count];
-    let mut seen_edges: HashSet<(usize, usize)> = HashSet::new();
+    let mut seen_edges: HashSet<(usize, usize)> = HashSet::default();
     for face in &disk.local_faces {
         for corner in 0..3 {
             let va = face[corner];
@@ -1133,7 +1134,7 @@ fn try_isometric_strip_unfold(disk: &ChartDisk, frames: &[TriFrame]) -> Option<V
         return None;
     }
 
-    let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
     for (fi, face) in disk.local_faces.iter().enumerate() {
         for corner in 0..3 {
             let va = face[corner];
