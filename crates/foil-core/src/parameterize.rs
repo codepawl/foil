@@ -317,6 +317,13 @@ fn parameterize_single_disk_inner(disk: &ChartDisk, guard_boundary: bool) -> Par
     for &bv in &disk.boundary_loop {
         is_bnd_vert[bv] = true;
     }
+    if let Some(planar_uvs) = try_planar_projection(disk, &frames) {
+        let planar_chart = finalize_chart_metrics(disk, planar_uvs, &frames, total_3d_area);
+        if !planar_chart.has_defects {
+            return planar_chart;
+        }
+    }
+
     let interior_count = is_bnd_vert.iter().filter(|&&flag| !flag).count();
     if interior_count == 0 && face_count <= 32 {
         if let Some(strip_uvs) = try_isometric_strip_unfold(disk, &frames) {
@@ -1125,6 +1132,78 @@ fn finalize_chart_metrics(
     }
 }
 
+/// Largest angle between a face normal and the chart's mean normal for the chart to count as flat.
+const PLANAR_NORMAL_TOLERANCE_DEGREES: f64 = 0.5;
+
+/// A flat chart maps exactly to its plane. Tutte plus a few SLIM steps only approximates that
+/// answer on charts with holes, where the cut that opens the hole leaves a long thin strip.
+fn try_planar_projection(disk: &ChartDisk, frames: &[TriFrame]) -> Option<Vec<[f64; 2]>> {
+    let mut weighted_normal_sum = [0.0f64; 3];
+    for (face, frame) in disk.local_faces.iter().zip(frames.iter()) {
+        if frame.area_3d <= 1e-12 {
+            continue;
+        }
+        let corner_a = disk.local_positions[face[0]];
+        let corner_b = disk.local_positions[face[1]];
+        let corner_c = disk.local_positions[face[2]];
+        let doubled_area_normal = cross3(sub3(corner_b, corner_a), sub3(corner_c, corner_a));
+        for axis in 0..3 {
+            weighted_normal_sum[axis] += doubled_area_normal[axis];
+        }
+    }
+    let mean_normal_length = norm_sq3(weighted_normal_sum).sqrt();
+    if mean_normal_length <= 1e-12 {
+        return None;
+    }
+    let mean_normal = [
+        weighted_normal_sum[0] / mean_normal_length,
+        weighted_normal_sum[1] / mean_normal_length,
+        weighted_normal_sum[2] / mean_normal_length,
+    ];
+
+    let minimum_cosine = PLANAR_NORMAL_TOLERANCE_DEGREES.to_radians().cos();
+    for (face, frame) in disk.local_faces.iter().zip(frames.iter()) {
+        if frame.area_3d <= 1e-12 {
+            continue;
+        }
+        let corner_a = disk.local_positions[face[0]];
+        let corner_b = disk.local_positions[face[1]];
+        let corner_c = disk.local_positions[face[2]];
+        let doubled_area_normal = cross3(sub3(corner_b, corner_a), sub3(corner_c, corner_a));
+        let face_normal_length = norm_sq3(doubled_area_normal).sqrt();
+        if dot3(doubled_area_normal, mean_normal) < minimum_cosine * face_normal_length {
+            return None;
+        }
+    }
+
+    // The axis least aligned with the normal keeps the basis well conditioned.
+    let mut least_aligned_axis = 0;
+    for axis in 1..3 {
+        if mean_normal[axis].abs() < mean_normal[least_aligned_axis].abs() {
+            least_aligned_axis = axis;
+        }
+    }
+    let mut seed_axis = [0.0f64; 3];
+    seed_axis[least_aligned_axis] = 1.0;
+    let tangent_raw = cross3(mean_normal, seed_axis);
+    let tangent_length = norm_sq3(tangent_raw).sqrt();
+    let tangent = [
+        tangent_raw[0] / tangent_length,
+        tangent_raw[1] / tangent_length,
+        tangent_raw[2] / tangent_length,
+    ];
+    // Normal, tangent, bitangent are right handed, so faces wound counter-clockwise around the
+    // mean normal keep a positive signed area in UV space.
+    let bitangent = cross3(mean_normal, tangent);
+
+    Some(
+        disk.local_positions
+            .iter()
+            .map(|position| [dot3(*position, tangent), dot3(*position, bitangent)])
+            .collect(),
+    )
+}
+
 fn try_isometric_strip_unfold(disk: &ChartDisk, frames: &[TriFrame]) -> Option<Vec<[f64; 2]>> {
     let vert_count = disk.local_positions.len();
     let face_count = disk.local_faces.len();
@@ -1398,4 +1477,88 @@ fn triangle_svd_and_sd(uvs: &[[f64; 2]], face: &[usize; 3], frame: &TriFrame) ->
     let s2_sq = (det * det / s1_sq.max(1e-14)).max(1e-12);
     let sd = 0.5 * (s1_sq + 1.0 / s1_sq.max(1e-12) + s2_sq + 1.0 / s2_sq.max(1e-12));
     ([s1_sq.sqrt(), s2_sq.sqrt()], sd)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SEGMENT_COUNT: usize = 32;
+
+    /// A flat plate with an off-centre round hole, opened along one radial cut so it is a disk.
+    /// Vertex `i` of the outer ring and vertex `SEGMENT_COUNT + 1 + i` of the inner ring share
+    /// the cut, so the first and last vertex of each ring sit at the same place.
+    fn plate_with_hole(tilt_radians: f64) -> ChartDisk {
+        let mut local_positions = Vec::new();
+        for ring_radius in [1.0f64, 0.4] {
+            let center_x = if ring_radius < 1.0 { 0.2 } else { 0.0 };
+            for step in 0..=SEGMENT_COUNT {
+                let angle = std::f64::consts::TAU * step as f64 / SEGMENT_COUNT as f64;
+                let flat_x = center_x + ring_radius * angle.cos();
+                let flat_y = ring_radius * angle.sin();
+                local_positions.push([
+                    flat_x,
+                    flat_y * tilt_radians.cos(),
+                    flat_y * tilt_radians.sin(),
+                ]);
+            }
+        }
+        let inner_start = SEGMENT_COUNT + 1;
+        let mut local_faces = Vec::new();
+        for step in 0..SEGMENT_COUNT {
+            local_faces.push([step, step + 1, inner_start + step + 1]);
+            local_faces.push([step, inner_start + step + 1, inner_start + step]);
+        }
+        let mut boundary_loop: Vec<usize> = (0..=SEGMENT_COUNT).collect();
+        boundary_loop.extend((0..=SEGMENT_COUNT).rev().map(|step| inner_start + step));
+        let vertex_count = local_positions.len();
+        ChartDisk {
+            global_faces: (0..local_faces.len()).collect(),
+            local_positions,
+            local_faces,
+            local_to_global_vert: (0..vertex_count).collect(),
+            boundary_loop,
+            local_edge_cut_costs: HashMap::default(),
+        }
+    }
+
+    fn worst_anisotropy_and_flip_count(chart: &ParameterizedChart) -> (f64, usize) {
+        let disk = &chart.disk;
+        let frames = build_tri_frames(&disk.local_positions, &disk.local_faces);
+        let mut worst_anisotropy = 1.0f64;
+        let mut flip_count = 0usize;
+        for (face, frame) in disk.local_faces.iter().zip(frames.iter()) {
+            let ([larger, smaller], _) = triangle_svd_and_sd(&chart.uvs, face, frame);
+            worst_anisotropy = worst_anisotropy.max(larger / smaller);
+            if signed_uv_area(&chart.uvs, *face) <= 0.0 {
+                flip_count += 1;
+            }
+        }
+        (worst_anisotropy, flip_count)
+    }
+
+    #[test]
+    fn flat_chart_with_a_hole_maps_isometrically() {
+        for tilt_degrees in [0.0f64, 37.0, 90.0] {
+            let disk = plate_with_hole(tilt_degrees.to_radians());
+            let chart = parameterize_single_disk(&disk);
+            let (worst_anisotropy, flip_count) = worst_anisotropy_and_flip_count(&chart);
+            assert_eq!(flip_count, 0, "tilt {tilt_degrees}: flipped triangles");
+            assert!(
+                worst_anisotropy < 1.001,
+                "tilt {tilt_degrees}: anisotropy {worst_anisotropy}"
+            );
+            assert!(!chart.has_defects);
+        }
+    }
+
+    #[test]
+    fn bent_chart_is_not_treated_as_flat() {
+        let mut disk = plate_with_hole(0.0);
+        for position in &mut disk.local_positions {
+            position[2] = 0.1 * (position[0] * position[0] + position[1] * position[1]);
+        }
+        let frames = build_tri_frames(&disk.local_positions, &disk.local_faces);
+        assert!(try_planar_projection(&disk, &frames).is_none());
+    }
 }
