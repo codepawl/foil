@@ -32,7 +32,7 @@ fn check_mask(mask: &[u8], count: usize, name: &str) -> Result<(), String> {
 }
 
 impl EditOptions<'_> {
-    fn validate(&self, mesh: &MeshInput, operation: UvOperation) -> Result<(), String> {
+    pub(crate) fn validate(&self, mesh: &MeshInput, operation: UvOperation) -> Result<(), String> {
         let n = mesh.faces.len();
         if n == 0 || mesh.positions.is_empty() {
             return Err("Pass a mesh with positions and triangles".into());
@@ -63,7 +63,7 @@ impl EditOptions<'_> {
         Ok(())
     }
 
-    fn active_faces(&self, mesh: &MeshInput, operation: UvOperation) -> Result<Vec<usize>, String> {
+    pub(crate) fn active_faces(&self, mesh: &MeshInput, operation: UvOperation) -> Result<Vec<usize>, String> {
         let mut groups = HashMap::default();
         let mut fixed = HashSet::default();
         let mut active = Vec::with_capacity(mesh.faces.len());
@@ -125,14 +125,16 @@ fn run(
     operation: UvOperation,
     edit: &EditOptions<'_>,
     reserved: &[[[f64; 2]; 3]],
+    paint: Option<&crate::tools::Paint>,
 ) -> Outcome {
     if operation == UvOperation::Unwrap {
         let rules = pack::PackRules {
             paired: artist.symmetry.is_some(),
             lock_rotation: edit.lock_rotation,
+            minimum_coverage: None,
             reserved,
         };
-        return crate::unwrap_constrained(mesh, config, artist, edit.materials, &rules);
+        return crate::unwrap_constrained(mesh, config, artist, edit.materials, &rules, paint);
     }
     let source = UvOutput {
         positions: mesh.positions.clone(),
@@ -149,7 +151,7 @@ fn run(
     }
 }
 
-fn subset<T: Copy>(values: &[T], active: &[usize], stride: usize) -> Vec<T> {
+pub(crate) fn subset<T: Copy>(values: &[T], active: &[usize], stride: usize) -> Vec<T> {
     if values.is_empty() {
         return Vec::new();
     }
@@ -168,10 +170,21 @@ pub fn edit_uvs(
     operation: UvOperation,
     options: &EditOptions<'_>,
 ) -> Outcome {
+    edit_with_paint(input, config, artist, operation, options, None)
+}
+
+pub(crate) fn edit_with_paint(
+    input: &MeshInput,
+    config: &UnwrapConfig,
+    artist: &ArtistOptions,
+    operation: UvOperation,
+    options: &EditOptions<'_>,
+    paint: Option<&crate::tools::Paint>,
+) -> Outcome {
     options.validate(input, operation)?;
     let active = options.active_faces(input, operation)?;
     if active.len() == input.faces.len() {
-        return run(input, config, artist, operation, options, &[]);
+        return run(input, config, artist, operation, options, &[], paint);
     }
     let selected = MeshInput {
         positions: input.positions.clone(),
@@ -225,7 +238,7 @@ pub fn edit_uvs(
     if active.is_empty() {
         return Ok((output, UnwrapStats::default()));
     }
-    let (result, stats) = run(&selected, config, artist, operation, &edit, &reserved)?;
+    let (result, stats) = run(&selected, config, artist, operation, &edit, &reserved, paint)?;
     // Reuse unchanged boundary vertices across the selection. A new UV index
     // would unnecessarily split the vertex when exported to indexed geometry.
     let mut indices = vec![None; result.uvs.len()];

@@ -68,9 +68,10 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: maturin==1.16.0
           python blender/build.py
-      - name: Load the packaged module and run all three operations
+      - name: Exercise the packaged solver and UV tools
         shell: python {0}
         run: |
+          import json
           import subprocess
           import sys
           import tempfile
@@ -89,12 +90,27 @@ jobs:
           subprocess.run([sys.executable, "-m", "pip", "install", "--no-index", "--no-deps",
                           "--target", directory, str(Path(directory, wheel))], check=True)
           sys.path.insert(0, directory)
-          from codepawl_foil_native import process
+          from codepawl_foil_native import process, tools
 
           corners = []
           for operation in ["unwrap", "optimize", "pack"]:
               corners, count = process(operation, [[0,0,0], [1,0,0], [0,1,0]], [[0,1,2]], [0], [], corners, 4, 1024)
               assert count == 1 and len(corners[0]) == 3
+
+          mesh = {
+              "positions": [[0,0,0], [1,0,0], [0,1,0]],
+              "faces": [[0,1,2]],
+              "corner_uvs": [[0,0], [1,0], [0,1]],
+          }
+          packed = json.loads(tools(json.dumps({
+              "operation": "pack", "meshes": [mesh, mesh], "density": 256, "tile_start": 1011,
+          })))["meshes"]
+          assert len(packed) == 2
+          for atlas in packed:
+              mesh["corner_uvs"] = [atlas["uvs"][i] for i in atlas["face_uvs"][0]]
+              assert all(1 <= v <= 2 for u, v in mesh["corner_uvs"])
+              report = json.loads(tools(json.dumps({"operation": "diagnose", "meshes": [mesh]})))
+              assert abs(report["meshes"][0]["diagnostics"]["density"] - 256) < 1e-6
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: foil-blender-${{ matrix.os }}

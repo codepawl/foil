@@ -121,12 +121,12 @@ function applyUvs(source, faces, channel, { uvs, faceUvs }) {
   return geometry;
 }
 
-async function transform(source, method, options = {}) {
+function meshInput(source, method, options) {
   const {
     channel = "uv1", sourceChannel = "uv", overwrite = false, worker = false,
     splitByMaterial = false, ...settings
   } = options;
-  validate(source, channel, overwrite);
+  validate(source, channel, method === "diagnoseUvs" || overwrite);
   if ("cornerUvs" in settings) throw new Error("Use sourceChannel to read UVs from the geometry.");
   if (typeof splitByMaterial !== "boolean") throw new TypeError("Pass a boolean for splitByMaterial.");
   if (splitByMaterial && settings.materialIds !== undefined) {
@@ -144,23 +144,72 @@ async function transform(source, method, options = {}) {
   if (splitByMaterial && source.groups.length) {
     input.materialIds = groupMaterials(source.groups, faces.length);
   }
-  if (method !== "unwrapAndPack" || input.pinnedCorners?.includes(1) || input.selectedFaces?.includes(0)) {
+  const unwrap = method === "unwrapAndPack" || method === "unwrapPainted";
+  if (!unwrap || input.pinnedCorners?.includes(1) || input.selectedFaces?.includes(0)) {
     input.cornerUvs = cornerCoordinates(source, faces, sourceChannel);
   }
-  let result;
-  if (worker) {
-    // Remapping needs the original corner indices after the worker returns.
-    const transfer = [positions.buffer];
-    if (input.cornerUvs) transfer.push(input.cornerUvs.buffer);
-    result = await runWorker({ method, input }, transfer);
-    if (result.error) throw new Error(result.error);
-  } else {
-    const foil = await loadFoil();
-    result = foil[method](input);
-  }
-  return applyUvs(source, faces, channel, result);
+  return input;
 }
 
-export const unwrap = (geometry, options) => transform(geometry, "unwrapAndPack", options);
-export const pack = (geometry, options) => transform(geometry, "packUvs", options);
+async function solve(method, input, worker) {
+  if (!worker) {
+    const foil = await loadFoil();
+    return foil[method](input);
+  }
+  // Keep corner indices for remapping and never transfer user attributes or masks.
+  const transfer = [];
+  for (const mesh of method === "packAtlas" ? input.meshes : [input]) {
+    transfer.push(mesh.positions.buffer);
+    if (mesh.cornerUvs) transfer.push(mesh.cornerUvs.buffer);
+  }
+  const result = await runWorker({ method, input }, transfer);
+  if (result.error) throw new Error(result.error);
+  return result;
+}
+
+async function transform(source, method, options = {}) {
+  const input = meshInput(source, method, options);
+  const result = await solve(method, input, options.worker);
+  if (method === "diagnoseUvs") return result;
+  return applyUvs(source, input.faces, options.channel ?? "uv1", result);
+}
+
+export async function packMany(geometries, options = {}) {
+  if (!Array.isArray(geometries) || !geometries.length || geometries.length > 1024) {
+    throw new RangeError("Pass between 1 and 1024 geometries");
+  }
+  const { edits, worker, channel = "uv1", sourceChannel, overwrite, splitByMaterial, ...settings } = options;
+  if (edits !== undefined && (!Array.isArray(edits) || edits.length !== geometries.length)) {
+    throw new RangeError("Pass one edits object per geometry");
+  }
+  if ("pinnedCorners" in settings || "selectedFaces" in settings || "materialIds" in settings) {
+    throw new Error("Pass masks and materialIds in edits, one object per geometry");
+  }
+  if ("cornerUvs" in settings) throw new Error("Use sourceChannel to read UVs from the geometry.");
+  const meshes = geometries.map((source, index) => meshInput(source, "packAtlas", {
+    ...edits?.[index], worker, channel, sourceChannel, overwrite, splitByMaterial,
+  }));
+  const results = await solve("packAtlas", { ...settings, meshes }, worker);
+  return geometries.map((source, index) => applyUvs(source, meshes[index].faces, channel, results[index]));
+}
+
+export async function pack(geometry, options = {}) {
+  const { density, tileStart, tileCount } = options;
+  if (density === undefined && tileStart === undefined && tileCount === undefined) {
+    return transform(geometry, "packUvs", options);
+  }
+  const { pinnedCorners, selectedFaces, materialIds, ...settings } = options;
+  const edits = [{ pinnedCorners, selectedFaces, materialIds }];
+  const [packed] = await packMany([geometry], { ...settings, edits });
+  return packed;
+}
+
+export function unwrap(geometry, options = {}) {
+  const painted = (options.preferredEdges?.length ?? 0) > 0 || (options.protectedEdges?.length ?? 0) > 0;
+  return transform(geometry, painted ? "unwrapPainted" : "unwrapAndPack", options);
+}
+
 export const optimize = (geometry, options) => transform(geometry, "optimizeUvs", options);
+export const diagnose = (geometry, options) => transform(geometry, "diagnoseUvs", options);
+export const cleanup = (geometry, options) => transform(geometry, "cleanupUvs", options);
+export const straighten = (geometry, options) => transform(geometry, "straightenUvs", options);

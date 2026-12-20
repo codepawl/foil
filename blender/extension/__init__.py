@@ -1,151 +1,29 @@
 # SPDX-FileCopyrightText: 2026 CodePawl
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-from contextlib import contextmanager
-from math import isfinite
-
 import bmesh
 import bpy
-from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 
-import codepawl_foil_native
-
-
-@contextmanager
-def _source_mesh(mesh, edit):
-    if edit is None:
-        yield mesh
-        return
-    # In Edit Mode the live loops are in BMesh. Read their current order and
-    # Blender's triangulation without flushing changes or leaving Edit Mode.
-    snapshot = bpy.data.meshes.new("foil source")
-    try:
-        edit.to_mesh(snapshot)
-        yield snapshot
-    finally:
-        bpy.data.meshes.remove(snapshot)
+from .mesh import SEAM_GROUPS, diagnose, edit_maps
 
 
-def _corners(mesh, operator, selected_only):
-    if not mesh.polygons:
-        raise ValueError("Select a mesh with faces")
-    mesh.calc_loop_triangles()
-    triangles = mesh.loop_triangles
-    polygons = [triangle.polygon_index for triangle in triangles]
-    selection = None
-    if selected_only:
-        selection = [int(mesh.polygons[index].select) for index in polygons]
-        if not any(selection):
-            raise ValueError("Select at least one face in Edit Mode")
-        if all(selection):
-            selection = None
-    original = mesh.uv_layers.active
-    pins = [False] * len(mesh.loops)
-    if original is not None:
-        original.data.foreach_get("pin_uv", pins)
-    pinned = None
-    if operator.respect_pins and any(pins):
-        pinned = [int(pins[loop]) for triangle in triangles for loop in triangle.loops]
-    coordinates = []
-    if operator.operation != "unwrap" or selection or pinned:
-        if original is None:
-            raise ValueError("Select a UV map or unwrap the whole mesh first")
-        coordinates = [
-            [tuple(original.uv[loop].vector) for loop in triangle.loops]
-            for triangle in triangles
-        ]
-    materials = None
-    if operator.material_boundaries:
-        materials = [mesh.polygons[index].material_index for index in polygons]
-    result, charts = codepawl_foil_native.process(
-        operator.operation,
-        [tuple(vertex.co) for vertex in mesh.vertices],
-        [tuple(triangle.vertices) for triangle in triangles],
-        polygons,
-        [tuple(edge.vertices) for edge in mesh.edges if edge.use_seam],
-        coordinates,
-        getattr(operator, "margin_px", 4),
-        getattr(operator, "resolution", 1024),
-        pinned_corners=pinned,
-        selected_faces=selection,
-        materials=materials,
-        lock_rotation=getattr(operator, "lock_rotation", False),
-        **operator._options(),
-    )
-    return _loop_values(mesh, result), pins, charts
-
-
-def _loop_values(mesh, result):
-    triangles = mesh.loop_triangles
-    # A polygon loop can occur in several triangles but stores only one UV.
-    corners = [None] * len(mesh.loops)
-    for triangle, face in zip(triangles, result, strict=True):
-        for loop, point in zip(triangle.loops, face, strict=True):
-            if corners[loop] is not None and corners[loop] != point:
-                raise ValueError(f"Triangulate face {triangle.polygon_index} to allow a split UV corner")
-            corners[loop] = point
-    if None in corners:
-        raise ValueError("Repair degenerate faces and try again")
-    values = [value for point in corners for value in point]
-    if not all(isfinite(value) and abs(value) <= 3.4028234e38 for value in values):
-        raise ValueError("Check the mesh for invalid coordinates")
-    return values
-
-
-def _set_edit_uvs(edit, layer, values, pins):
-    # to_mesh emits loops in face order, independent of stale BMLoop indices.
-    loops = (loop for face in edit.faces for loop in face.loops)
-    for index, loop in enumerate(loops):
-        point = loop[layer]
-        point.uv = values[2 * index:2 * index + 2]
-        if pins is not None:
-            point.pin_uv = pins[index]
-
-
-def _write_layer(mesh, edit, new_name, values, pins, backup):
-    previous = mesh.uv_layers.active_index
-    render = next((index for index, layer in enumerate(mesh.uv_layers) if layer.active_render), None)
-    layers = mesh.uv_layers if edit is None else edit.loops.layers.uv
-    if new_name is None:
-        layer = layers.active
-    elif edit is None:
-        layer = layers.new(name=new_name, do_init=False)
-    else:
-        layer = layers.new(new_name)
-    if layer is None:
-        raise ValueError("Choose an active UV map or free a map slot")
-
-    def write(points, flags=None):
-        if edit is None:
-            layer.uv.foreach_set("vector", points)
-            if flags is not None and any(flags):
-                layer.data.foreach_set("pin_uv", flags)
-            mesh.update()
-        else:
-            _set_edit_uvs(edit, layer, points, flags)
-            bmesh.update_edit_mesh(mesh, loop_triangles=False, destructive=False)
-
-    try:
-        write(values, pins if new_name else None)
-        name = layer.name
-        mesh.uv_layers.active_index = mesh.uv_layers.find(name)
-        return name
-    except Exception:
-        if new_name:
-            layers.remove(layer)
-            if mesh.uv_layers:
-                mesh.uv_layers.active_index = previous
-        else:
-            write(backup)
-        raise
-    finally:
-        if render is not None:
-            mesh.uv_layers[render].active_render = True
-
-
-class _FoilOperation:
+class _MeshOperator:
     bl_options = {'REGISTER', 'UNDO'}
 
+    @classmethod
+    def poll(cls, context):
+        active_object = context.active_object
+        if not active_object or active_object.type != 'MESH' or context.mode not in {'OBJECT', 'EDIT_MESH'}:
+            cls.poll_message_set("Select a mesh in Object Mode or Edit Mode")
+            return False
+        if not active_object.data.is_editable or active_object.data.users > 1:
+            cls.poll_message_set("Make the mesh local and single user first")
+            return False
+        return True
+
+
+class _FoilOperation(_MeshOperator):
     output: EnumProperty(
         name="Output",
         items=[
@@ -159,7 +37,7 @@ class _FoilOperation:
         name="Map name", description="Leave blank to name the map after the operation", options={'SKIP_SAVE'},
     )
     selection_only: BoolProperty(
-        name="Selection only", description="Edit only selected mesh faces on the active object",
+        name="Selected mesh faces only", description="Edit only selected mesh faces in Edit Mode",
         default=True, options={'SKIP_SAVE'},
     )
     respect_pins: BoolProperty(
@@ -171,21 +49,21 @@ class _FoilOperation:
         name="Material boundaries", description="Treat edges between material slots as cuts",
     )
 
-    @classmethod
-    def poll(cls, context):
-        active_object = context.active_object
-        if not active_object or active_object.type != 'MESH' or context.mode not in {'OBJECT', 'EDIT_MESH'}:
-            cls.poll_message_set("Select a mesh in Object Mode or Edit Mode")
-            return False
-        if not active_object.data.is_editable or active_object.data.users > 1:
-            cls.poll_message_set("Make the mesh local and single user first")
-            return False
-        return True
-
     def invoke(self, context, event):
         mesh = context.active_object.data
+        if getattr(self, "shared_atlas", False):
+            return context.window_manager.invoke_props_dialog(self, title="Pack selected meshes")
+        if (
+            context.mode == 'EDIT_MESH' and context.area and context.area.type == 'IMAGE_EDITOR'
+            and not context.scene.tool_settings.use_uv_select_sync
+        ):
+            return context.window_manager.invoke_props_dialog(self, title="Edit mesh face selection")
         if len(mesh.uv_layers) >= 8:
             return context.window_manager.invoke_props_dialog(self, title="All UV map slots are in use")
+        if self.operation == "unwrap" and any(
+            name in context.active_object.vertex_groups for name in SEAM_GROUPS.values()
+        ):
+            return context.window_manager.invoke_props_dialog(self, title="Unwrap with seam weights")
         # A pinned island can fill the tile. Let the artist adjust the settings
         # before packing, since F9 is unavailable after a cancelled operation.
         if self.operation != "optimize" and mesh.uv_layers.active is not None:
@@ -210,14 +88,25 @@ class _FoilOperation:
             layout.prop(self, "map_name", placeholder=f"foil {self.operation}")
         if context.mode == 'EDIT_MESH':
             layout.prop(self, "selection_only")
+            if self.selection_only and not context.scene.tool_settings.use_uv_select_sync:
+                layout.label(text="Uses the 3D Viewport selection", icon='INFO')
         layout.prop(self, "respect_pins")
         layout.prop(self, "material_boundaries")
         if self.operation == "unwrap":
             layout.prop(self, "preset")
             layout.prop(self, "front")
             layout.prop(self, "symmetry")
+            layout.prop(self, "use_paint")
+        if self.operation == "cleanup":
+            layout.prop(self, "max_faces")
+        if self.operation == "pack":
+            layout.prop(self, "shared_atlas")
+            layout.prop(self, "density")
+            layout.prop(self, "tile_start")
+            layout.prop(self, "tile_count")
         if self.operation != "optimize":
-            layout.prop(self, "lock_rotation")
+            if self.operation != "straighten":
+                layout.prop(self, "lock_rotation")
             layout.prop(self, "margin_px")
             layout.prop(self, "resolution")
 
@@ -225,29 +114,12 @@ class _FoilOperation:
         return {}
 
     def execute(self, context):
-        mesh = context.active_object.data
-        edit = bmesh.from_edit_mesh(mesh) if mesh.is_editmode else None
-        new_name = None
-        backup = None
         try:
-            if self.output == 'NEW':
-                if len(mesh.uv_layers) >= 8:
-                    raise ValueError("Choose Update active or free a UV map slot")
-                new_name = self.map_name.strip() or f"foil {self.operation}"
-            with _source_mesh(mesh, edit) as source:
-                if not new_name:
-                    if source.uv_layers.active is None:
-                        raise ValueError("Choose New map to create the first UV map")
-                    backup = [0.0] * (2 * len(source.loops))
-                    source.uv_layers.active.uv.foreach_get("vector", backup)
-                values, pins, charts = _corners(source, self, edit is not None and self.selection_only)
-            layer = _write_layer(mesh, edit, new_name, values, pins, backup)
+            result = edit_maps(context, self)
         except (ValueError, RuntimeError, OverflowError) as error:
             self.report({'ERROR'}, str(error))
             return {'CANCELLED'}
-        noun = "island" if charts == 1 else "islands"
-        verb = "Created" if new_name else "Updated"
-        self.report({'INFO'}, f"{verb} {layer} ({charts} UV {noun} processed)")
+        self.report({'INFO'}, result)
         return {'FINISHED'}
 
 
@@ -265,10 +137,14 @@ class UV_OT_foil_unwrap(_PackedOperation, bpy.types.Operator):
     bl_description = "Unwrap the active mesh using marked seams"
     operation = "unwrap"
 
+    use_paint: BoolProperty(
+        name="Use seam weights", default=True,
+        description="Read the foil prefer and foil protect vertex groups when choosing cuts",
+    )
     preset: EnumProperty(
         name="Preset",
         items=[
-            ("balanced", "Balanced", "Use the original foil settings"),
+            ("balanced", "Balanced", "Join tiny islands when the packed UVs pass quality checks"),
             ("fewer-islands", "Fewer islands", "Join small islands where the surface allows it"),
             ("low-stretch", "Low stretch", "Limit stretch even if the mesh needs more cuts"),
             ("compact", "Compact", "Fit more of the UV map into the tile"),
@@ -304,6 +180,22 @@ class UV_OT_foil_pack(_PackedOperation, bpy.types.Operator):
     bl_description = "Pack the active UV map with the same cuts"
     operation = "pack"
 
+    shared_atlas: BoolProperty(
+        name="Pack selected meshes", options={'SKIP_SAVE'},
+        description="Pack the active UV maps of selected meshes into one atlas",
+    )
+    density: FloatProperty(
+        name="Density (px/m)", default=0, min=0, options={'SKIP_SAVE'},
+        description="Use world scale and scene units for pixels per meter. Set zero to fit automatically",
+    )
+    tile_start: IntProperty(name="First UDIM", default=1001, min=1001, max=1999, options={'SKIP_SAVE'})
+    tile_count: IntProperty(name="Tile count", default=1, min=1, max=100, options={'SKIP_SAVE'})
+
+    def _options(self):
+        if not (self.shared_atlas or self.density or self.tile_start != 1001 or self.tile_count != 1):
+            return {}
+        return {"density": self.density, "tile_start": self.tile_start, "tile_count": self.tile_count}
+
 
 class UV_OT_foil_optimize(_FoilOperation, bpy.types.Operator):
     bl_idname = "uv.foil_optimize"
@@ -312,21 +204,157 @@ class UV_OT_foil_optimize(_FoilOperation, bpy.types.Operator):
     operation = "optimize"
 
 
+class UV_OT_foil_cleanup(_PackedOperation, bpy.types.Operator):
+    bl_idname = "uv.foil_cleanup"
+    bl_label = "Clean up islands with foil"
+    bl_description = "Join small islands where the surface allows it and pack the result"
+    operation = "cleanup"
+
+    max_faces: IntProperty(name="Max triangles", default=12, min=1, max=128)
+
+    def _options(self):
+        return {"max_faces": self.max_faces}
+
+
+class UV_OT_foil_straighten(_PackedOperation, bpy.types.Operator):
+    bl_idname = "uv.foil_straighten"
+    bl_label = "Straighten quad strips with foil"
+    bl_description = "Straighten a strip of quads in the active map and pack the result"
+    operation = "straighten"
+
+
+class UV_OT_foil_diagnose(_MeshOperator, bpy.types.Operator):
+    bl_idname = "uv.foil_diagnose"
+    bl_label = "Check UVs with foil"
+    bl_description = "Measure the active UV map and optionally select problem faces in Edit Mode"
+    operation = "diagnose"
+
+    issue: EnumProperty(
+        name="Select faces",
+        items=[
+            ("REPORT", "Report only", "Keep the current selection"),
+            ("ALL", "All issues", "Select faces with any issue"),
+            ("FLIPPED", "Flipped", "Select faces with reversed UV winding"),
+            ("DEGENERATE", "Degenerate", "Select faces with zero area in UV or 3D space"),
+            ("OVERLAP", "Overlap", "Select faces that share texture area"),
+            ("TINY", "Tiny islands", "Select islands below the pixel area limit"),
+            ("GUTTER", "Narrow gaps", "Select islands closer than the margin"),
+            ("STRETCH", "High stretch", "Select faces above the stretch ratio"),
+        ],
+        default="REPORT", options={'SKIP_SAVE'},
+    )
+    resolution: IntProperty(name="Texture size (px)", default=1024, min=64, max=16384)
+    margin_px: IntProperty(name="Margin (px)", default=4, min=1, max=64)
+    tiny_px: FloatProperty(name="Tiny area (px²)", default=16, min=0)
+    stretch_limit: FloatProperty(name="Stretch ratio", default=1.5, min=1)
+
+    def _options(self):
+        return {"tiny_px": self.tiny_px, "stretch_limit": self.stretch_limit}
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self)
+
+    def draw(self, context):
+        layout = self.layout
+        if context.mode == 'EDIT_MESH':
+            layout.prop(self, "issue")
+        for prop in ("resolution", "margin_px", "tiny_px", "stretch_limit"):
+            layout.prop(self, prop)
+
+    def execute(self, context):
+        try:
+            result = diagnose(context, self)
+        except (ValueError, RuntimeError, OverflowError) as error:
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
+        self.report({'INFO'}, result)
+        return {'FINISHED'}
+
+
+class UV_OT_foil_seam_group(_MeshOperator, bpy.types.Operator):
+    bl_idname = "uv.foil_seam_group"
+    bl_label = "Choose foil seam weights"
+    bl_description = "Activate a vertex group for Weight Paint. Paint both endpoints with at least 0.5"
+
+    group: EnumProperty(
+        name="Seam weights",
+        items=[
+            ("preferred_edges", "Prefer cuts", "Favor cuts along painted edges"),
+            ("protected_edges", "Protect edges", "Keep painted edges together"),
+        ],
+    )
+
+    def execute(self, context):
+        groups = context.active_object.vertex_groups
+        name = SEAM_GROUPS[self.group]
+        group = groups.get(name) or groups.new(name=name)
+        groups.active_index = group.index
+        self.report({'INFO'}, f"Paint {name} in Weight Paint mode or assign vertices in Edit Mode")
+        return {'FINISHED'}
+
+
+def _actions(layout, panel=False):
+    layout.operator_context = 'INVOKE_DEFAULT'
+    for operator, label in (
+        (UV_OT_foil_unwrap, "Unwrap"),
+        (UV_OT_foil_pack, "Pack islands"),
+        (UV_OT_foil_optimize, "Optimize UVs"),
+        (UV_OT_foil_cleanup, "Clean up islands"),
+        (UV_OT_foil_straighten, "Straighten quad strips"),
+        (UV_OT_foil_diagnose, "Check UVs"),
+    ):
+        layout.operator(operator.bl_idname, text=label if panel else operator.bl_label)
+        if operator is UV_OT_foil_pack:
+            layout.operator(operator.bl_idname, text="Pack selected meshes").shared_atlas = True
+
+
 class VIEW3D_MT_foil(bpy.types.Menu):
     bl_label = "foil"
 
     def draw(self, context):
-        self.layout.operator_context = 'INVOKE_DEFAULT'
-        self.layout.operator("uv.foil_unwrap")
-        self.layout.operator("uv.foil_pack")
-        self.layout.operator("uv.foil_optimize")
+        _actions(self.layout)
+        self.layout.operator_menu_enum("uv.foil_seam_group", "group", text="Seam weights")
+
+
+class IMAGE_PT_foil(bpy.types.Panel):
+    bl_label = "foil"
+    bl_space_type = 'IMAGE_EDITOR'
+    bl_region_type = 'UI'
+    bl_category = "foil"
+
+    @classmethod
+    def poll(cls, context):
+        return context.space_data.mode == 'UV'
+
+    def draw(self, context):
+        layout = self.layout
+        if context.mode == 'EDIT_MESH' and not context.scene.tool_settings.use_uv_select_sync:
+            layout.label(text="Uses selected mesh faces", icon='INFO')
+            layout.prop(context.scene.tool_settings, "use_uv_select_sync", text="Sync UV selection")
+        _actions(layout.column(align=True), panel=True)
+        editor = context.space_data
+        if not editor.overlay.show_overlays:
+            layout.prop(editor.overlay, "show_overlays", text="Show overlays")
+        overlay = layout.column()
+        overlay.active = editor.overlay.show_overlays
+        overlay.prop(editor.uv_editor, "show_stretch", text="Stretch heatmap")
+        if editor.uv_editor.show_stretch:
+            overlay.prop(editor.uv_editor, "display_stretch_type", text="")
+        layout.label(text="Seam weights")
+        groups = layout.column(align=True)
+        groups.operator("uv.foil_seam_group", text="Prefer cuts").group = "preferred_edges"
+        groups.operator("uv.foil_seam_group", text="Protect edges").group = "protected_edges"
 
 
 def _menu(self, context):
     self.layout.menu("VIEW3D_MT_foil")
 
 
-_CLASSES = (UV_OT_foil_unwrap, UV_OT_foil_pack, UV_OT_foil_optimize, VIEW3D_MT_foil)
+_CLASSES = (
+    UV_OT_foil_unwrap, UV_OT_foil_pack, UV_OT_foil_optimize,
+    UV_OT_foil_cleanup, UV_OT_foil_straighten, UV_OT_foil_diagnose,
+    UV_OT_foil_seam_group, VIEW3D_MT_foil, IMAGE_PT_foil,
+)
 
 
 def register():

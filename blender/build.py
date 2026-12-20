@@ -63,7 +63,8 @@ def build():
         manifest += f'\nplatforms = ["{host_platform()}"]\nwheels = ["./wheels/{wheel.name}"]\n'
         with ZipFile(archive_path(), "w", ZIP_DEFLATED) as archive:
             archive.writestr("blender_manifest.toml", manifest)
-            archive.write(EXTENSION / "__init__.py", "__init__.py")
+            for module in sorted(EXTENSION.glob("*.py")):
+                archive.write(module, module.name)
             archive.write(EXTENSION / "COPYING", "COPYING")
             archive.write(ROOT.parent / "LICENSE", "source/LICENSE")
             archive.write(ROOT / "THIRD_PARTY.txt", "THIRD_PARTY.txt")

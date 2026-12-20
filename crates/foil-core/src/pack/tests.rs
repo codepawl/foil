@@ -129,6 +129,7 @@ fn mirrored_pairs_remain_adjacent_at_one_scale_with_or_without_rotation() {
             PackRules {
                 paired: true,
                 lock_rotation,
+                minimum_coverage: None,
                 reserved: &cover_until(0.25),
             },
         )

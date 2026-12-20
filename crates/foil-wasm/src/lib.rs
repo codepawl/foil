@@ -29,20 +29,68 @@ pub extern "C" fn free_bytes(buffer_pointer: *mut u8, byte_len: usize) {
 }
 
 fn write_error_buffer(message: &str) -> *mut u8 {
-    let message_bytes = message.as_bytes();
-    let total_byte_len = HEADER_BYTES + message_bytes.len();
+    write_message(1, message.as_bytes())
+}
+
+// The standard header also carries JSON-only results with both array counts set to zero.
+fn write_message(status: u32, message: &[u8]) -> *mut u8 {
+    let total_byte_len = HEADER_BYTES + message.len();
     let output_pointer = alloc_bytes(total_byte_len);
     if output_pointer.is_null() {
         return std::ptr::null_mut();
     }
     let output_slice = unsafe { slice::from_raw_parts_mut(output_pointer, total_byte_len) };
     output_slice[0..4].copy_from_slice(&(total_byte_len as u32).to_le_bytes());
-    output_slice[4..8].copy_from_slice(&1u32.to_le_bytes());
+    output_slice[4..8].copy_from_slice(&status.to_le_bytes());
     output_slice[8..12].copy_from_slice(&0u32.to_le_bytes());
     output_slice[12..16].copy_from_slice(&0u32.to_le_bytes());
-    output_slice[16..20].copy_from_slice(&(message_bytes.len() as u32).to_le_bytes());
-    output_slice[HEADER_BYTES..].copy_from_slice(message_bytes);
+    output_slice[16..20].copy_from_slice(&(message.len() as u32).to_le_bytes());
+    output_slice[HEADER_BYTES..].copy_from_slice(message);
     output_pointer
+}
+
+const MAX_TOOL_INPUT: usize = 64 * 1024 * 1024;
+const MAX_TOOL_OUTPUT: usize = 128 * 1024 * 1024;
+
+struct ToolOutput(Vec<u8>);
+
+impl std::io::Write for ToolOutput {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > MAX_TOOL_OUTPUT - self.0.len() {
+            return Err(std::io::Error::other(
+                "UV result exceeds 128 MiB. Process fewer triangles at once.",
+            ));
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// # Safety
+/// The caller must supply a readable allocation of `length` bytes for this call.
+#[no_mangle]
+pub unsafe extern "C" fn uv_tools_json(pointer: *const u8, length: usize) -> *mut u8 {
+    if pointer.is_null() || length == 0 || length > MAX_TOOL_INPUT {
+        return write_error_buffer("Pass a UV tool request between 1 byte and 64 MiB");
+    }
+    let bytes = unsafe { slice::from_raw_parts(pointer, length) };
+    let request = match serde_json::from_slice(bytes) {
+        Ok(request) => request,
+        Err(error) => return write_error_buffer(&format!("Invalid UV tool request. {error}")),
+    };
+    let result = match foil_core::tools::run_tools(request) {
+        Ok(result) => result,
+        Err(error) => return write_error_buffer(&error),
+    };
+    let mut output = ToolOutput(Vec::new());
+    match serde_json::to_writer(&mut output, &result) {
+        Ok(()) => write_message(0, &output.0),
+        Err(error) => write_error_buffer(&error.to_string()),
+    }
 }
 
 fn read_geometry(

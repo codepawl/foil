@@ -95,11 +95,133 @@ function unwrapOptions({
   return { seams, groups, sdLimit, raysPerEdge, fast, artistOptions };
 }
 
+function prepareMesh(input, unwrap) {
+  const { positions, faces, cornerUvs, materialIds } = input;
+  const [coordinates, indices] = geometryArrays(positions, faces);
+  const faceCount = indices.length / 3;
+  const pinned = mask(input.pinnedCorners, "pinnedCorners", indices.length);
+  const selected = mask(input.selectedFaces, "selectedFaces", faceCount);
+  const materials = materialIds == null ? null : indexArray(materialIds, "materialIds");
+  if (materials && materials.length !== faceCount) {
+    throw new RangeError("Pass one materialIds entry per triangle");
+  }
+  const partial = pinned?.includes(1) || selected?.includes(0);
+  const pairs = !unwrap || partial || cornerUvs !== undefined ? sourceUvs(cornerUvs, indices.length) : null;
+  return { coordinates, indices, faceCount, pinned, selected, materials, partial, pairs };
+}
+
+function rows(values, width) {
+  if (!values) return undefined;
+  const output = new Array(values.length / width);
+  for (let index = 0; index < output.length; index++) {
+    const start = index * width;
+    output[index] = width === 2 ? [values[start], values[start + 1]]
+      : [values[start], values[start + 1], values[start + 2]];
+  }
+  return output;
+}
+
+function edgePairs(values, name, cornerCount) {
+  if (values == null) return undefined;
+  if (!Number.isInteger(values.length) || values.length % 2 || values.length > 2 * cornerCount) {
+    throw new RangeError(`Pass ${name} as vertex pairs, at most one pair per triangle corner`);
+  }
+  return rows(indexArray(values, name), 2);
+}
+
+function checkAtlasOptions({ density, tileStart, tileCount }) {
+  if (density !== undefined || tileStart !== undefined || tileCount !== undefined) {
+    throw new Error("Use packAtlas for density and UDIM tiles");
+  }
+}
+
+function toolMesh(input, operation) {
+  if (operation === "pack") checkAtlasOptions(input);
+  const { coordinates, indices, faceCount, pinned, selected, materials, pairs } =
+    prepareMesh(input, operation === "unwrap");
+  if (!coordinates.every(Number.isFinite)) throw new RangeError("Pass finite positions");
+  const { faceGroups, forcedSeams, preferredEdges, protectedEdges } = input;
+  if (faceGroups?.length && faceGroups.length !== faceCount) {
+    throw new RangeError("Pass one faceGroups entry per triangle");
+  }
+  if (operation === "straighten" && !faceGroups?.length) {
+    throw new RangeError("Pass faceGroups to identify the quads in a strip");
+  }
+  return {
+    positions: rows(coordinates, 3),
+    faces: rows(indices, 3),
+    corner_uvs: rows(pairs, 2),
+    pinned_corners: pinned ? Array.from(pinned) : undefined,
+    selected_faces: selected ? Array.from(selected) : undefined,
+    materials: materials ? Array.from(materials) : undefined,
+    face_groups: faceGroups?.length ? Array.from(indexArray(faceGroups, "faceGroups")) : undefined,
+    forced_seams: edgePairs(forcedSeams, "forcedSeams", indices.length),
+    preferred_edges: edgePairs(preferredEdges, "preferredEdges", indices.length),
+    protected_edges: edgePairs(protectedEdges, "protectedEdges", indices.length),
+  };
+}
+
+function toolRequest(operation, input) {
+  const { resolution = 1024, marginPx = 4, lockRotation = false } = input;
+  checkPacking(marginPx, resolution);
+  if (typeof lockRotation !== "boolean") throw new TypeError("Pass a boolean lockRotation");
+  const sources = operation === "pack" ? input.meshes : [input];
+  if (!Array.isArray(sources) || !sources.length || sources.length > 1024) {
+    throw new RangeError("Pass between 1 and 1024 meshes");
+  }
+  let vertices = 0;
+  let triangles = 0;
+  for (const source of sources) {
+    vertices += source.positions.length / 3;
+    triangles += source.faces.length / 3;
+    if (vertices > 6_000_000 || triangles > 2_000_000) {
+      throw new RangeError("Process at most 6 million vertices and 2 million triangles at once");
+    }
+  }
+  const request = { operation, resolution, margin_px: marginPx, lock_rotation: lockRotation };
+  if (operation !== "pack") checkAtlasOptions(input);
+  for (const name of ["density", "tileStart", "tileCount", "tinyPx", "stretchLimit", "maxFaces"]) {
+    if (input[name] !== undefined && !Number.isFinite(input[name])) {
+      throw new RangeError(`Pass a finite number for ${name}`);
+    }
+  }
+  if (operation === "unwrap") {
+    if (input.fast || input.raysPerEdge || input.sdLimit !== undefined) {
+      throw new Error("Omit fast, raysPerEdge and sdLimit when painting seams");
+    }
+    if (marginPx < 1 || resolution < 64) {
+      throw new RangeError("For unwrapPainted, pass marginPx of at least 1 and resolution of at least 64");
+    }
+    request.preset = input.preset;
+    request.front = input.front;
+    request.symmetry = input.symmetry;
+  } else if (operation === "pack") {
+    request.density = input.density;
+    request.tile_start = input.tileStart;
+    request.tile_count = input.tileCount;
+  } else if (operation === "diagnose") {
+    request.tiny_px = input.tinyPx;
+    request.stretch_limit = input.stretchLimit;
+  } else if (operation === "cleanup") {
+    request.max_faces = input.maxFaces;
+  }
+  request.meshes = sources.map(source => toolMesh(source, operation));
+  const json = JSON.stringify(request);
+  if (json.length > 64 * 1024 * 1024) {
+    throw new RangeError("UV request exceeds 64 MiB. Process fewer triangles at once.");
+  }
+  return new TextEncoder().encode(json);
+}
+
+function layout({ uvs, face_uvs }) {
+  return { uvs: new Float32Array(uvs.flat()), faceUvs: new Uint32Array(face_uvs.flat()) };
+}
+
 function bindFoilInstance(instance) {
   const exports = instance.exports;
   const textDecoder = new TextDecoder("utf-8");
 
-  function invoke(operation) {
+  function invoke(operation, jsonOnly = false) {
     const inputs = [];
     let outputPointer = 0;
     let totalByteLen = 0;
@@ -139,6 +261,9 @@ function bindFoilInstance(instance) {
       const faceUvsOffset = uvsOffset + uvsByteLen;
       const faceUvsByteLen = outFaceCount * 3 * 4;
       const statsOffset = faceUvsOffset + faceUvsByteLen;
+      const statsBytes = memoryBytes.subarray(statsOffset, statsOffset + statsJsonLen);
+      const stats = JSON.parse(textDecoder.decode(statsBytes));
+      if (jsonOnly) return stats;
 
       const uvs = new Float32Array(
         exports.memory.buffer.slice(uvsOffset, uvsOffset + uvsByteLen),
@@ -146,9 +271,6 @@ function bindFoilInstance(instance) {
       const faceUvs = new Uint32Array(
         exports.memory.buffer.slice(faceUvsOffset, faceUvsOffset + faceUvsByteLen),
       );
-      const statsBytes = memoryBytes.subarray(statsOffset, statsOffset + statsJsonLen);
-      const stats = JSON.parse(textDecoder.decode(statsBytes));
-
       return { uvs, faceUvs, stats };
     } finally {
       for (const [pointer, length] of inputs) {
@@ -161,22 +283,17 @@ function bindFoilInstance(instance) {
   }
 
   function run(method, input) {
-    const { positions, faces, cornerUvs, materialIds, lockRotation = false, marginPx = 4, resolution = 1024 } = input;
-    const [coordinates, indices] = geometryArrays(positions, faces);
-    const faceCount = indices.length / 3;
+    const { lockRotation = false, marginPx = 4, resolution = 1024 } = input;
+    checkAtlasOptions(input);
+    if (input.preferredEdges?.length || input.protectedEdges?.length) {
+      throw new Error("Use unwrapPainted for preferredEdges and protectedEdges");
+    }
     checkPacking(marginPx, resolution);
     const unwrap = method === "unwrapAndPack";
-    const pinned = mask(input.pinnedCorners, "pinnedCorners", indices.length);
-    const selected = mask(input.selectedFaces, "selectedFaces", faceCount);
-    const materials = materialIds == null ? null : indexArray(materialIds, "materialIds");
-    if (materials && materials.length !== faceCount) {
-      throw new RangeError("Pass one materialIds entry per triangle");
-    }
+    const { coordinates, indices, faceCount, pinned, selected, materials, partial, pairs } = prepareMesh(input, unwrap);
     if (typeof lockRotation !== "boolean" || (lockRotation && method === "optimizeUvs")) {
       throw new TypeError("Pass a boolean lockRotation only when unwrapping or packing");
     }
-    const partial = pinned?.includes(1) || selected?.includes(0);
-    const pairs = !unwrap || partial || cornerUvs !== undefined ? sourceUvs(cornerUvs, indices.length) : null;
     const options = unwrap ? unwrapOptions(input, faceCount, marginPx, resolution) : {};
     const edits = partial || materials || lockRotation;
     if (edits && !exports.edit_uvs_f32) {
@@ -209,10 +326,26 @@ function bindFoilInstance(instance) {
     });
   }
 
+  function tools(operation, input) {
+    if (!exports.uv_tools_json) throw new Error("Load a foil WASM build with UV tools");
+    const request = toolRequest(operation, input);
+    const result = invoke(copy => exports.uv_tools_json(copy(request), request.length), true);
+    if (operation === "pack") return result.meshes.map(layout);
+    const [mesh] = result.meshes;
+    if (operation !== "diagnose") return layout(mesh);
+    const { faces, density, island_count, overlap_pairs, close_pairs } = mesh.diagnostics;
+    return { faces, density, islandCount: island_count, overlapPairs: overlap_pairs, closePairs: close_pairs };
+  }
+
   return {
     unwrapAndPack: input => run("unwrapAndPack", input),
     packUvs: input => run("packUvs", input),
     optimizeUvs: input => run("optimizeUvs", input),
+    diagnoseUvs: input => tools("diagnose", input),
+    cleanupUvs: input => tools("cleanup", input),
+    straightenUvs: input => tools("straighten", input),
+    unwrapPainted: input => tools("unwrap", input),
+    packAtlas: input => tools("pack", input),
   };
 }
 

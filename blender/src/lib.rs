@@ -1,3 +1,4 @@
+use foil_core::tools::run_tools;
 use foil_core::{edit_uvs, ArtistOptions, EditOptions, MeshInput, UnwrapConfig, UvOperation};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -67,8 +68,19 @@ fn process(
     Ok((triangles, stats.chart_count))
 }
 
+#[pyfunction]
+fn tools(py: Python<'_>, request: &str) -> PyResult<String> {
+    py.detach(|| {
+        let input = serde_json::from_str(request).map_err(|error| error.to_string())?;
+        let result = run_tools(input)?;
+        serde_json::to_string(&result).map_err(|error| error.to_string())
+    })
+    .map_err(PyValueError::new_err)
+}
+
 #[pymodule]
 fn codepawl_foil_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(process, module)?)?;
+    module.add_function(wrap_pyfunction!(tools, module)?)?;
     Ok(())
 }

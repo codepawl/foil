@@ -32,6 +32,26 @@ Packing and optimization use existing UVs. Two faces share an island across an e
 Packing preserves relative sizes and shapes. It does not repair overlaps inside a single island.
 Optimization keeps island boundaries and tile offsets fixed. Both operations reject UV triangles with zero area.
 
+## Check and edit UVs
+
+These tools require a [Blender source build](blender/README.md#build-and-check-a-local-zip) or a [local npm package](wasm/README.md#build-the-package-locally).
+In the UV Editor, press **N** and open **foil**. The 3D Viewport menus still work.
+
+| Goal | Blender | Three.js |
+| --- | --- | --- |
+| Select overlapping, flipped or stretched faces | [Check UVs](blender/README.md#find-problem-faces) | [`diagnose`](wasm/README.md#inspect-stretch-and-overlap) |
+| See distortion | Stretch heatmap | Color triangles by `face.stretch` |
+| Join small islands on an existing map | Clean up islands | [`cleanup`](wasm/README.md#paint-seams-and-repair-islands) |
+| Align an open row of quads | Straighten quad strips | `straighten` with `faceGroups` |
+| Guide cuts or protect edges | [Seam weights](blender/README.md#paint-where-foil-can-cut) | `unwrap` with `preferredEdges` or `protectedEdges` |
+| Share a texture across meshes | Pack selected meshes | [`packMany`](wasm/README.md#pack-separate-meshes-together) |
+| Set pixels per meter or use UDIM tiles | Density, First UDIM and Tile count | `density`, `tileStart` and `tileCount` |
+
+A positive density fixes the scale of each movable island. If the requested tiles cannot hold it, packing stops.
+Leave density at zero to fit the islands together at their current relative sizes.
+
+In Rust, use `foil_core::tools::run_tools` with a `ToolRequest`. Pass positions in meters and one UV per triangle corner.
+
 ## Choose how to unwrap
 
 Build from source to use the artist controls. The 0.1.0 downloads use the original settings.
@@ -175,7 +195,26 @@ If a position is `NaN` or infinite, or an index points outside the mesh, `unwrap
 
 ## Artist preset results
 
-We ran the [12 benchmark meshes](data/meshes/manifest.json) through the Rust API with a four pixel margin at 1024.
+### Automatic cleanup
+
+Balanced and Compact try joining islands with up to four triangles covering at most 1% of the surface.
+The solver compares the packed layouts and keeps the original if coverage drops or average stretch or area error rises.
+It also checks for flipped and overlapping triangles after conversion to 32 bit UVs.
+Fast mode, painted cuts and Low stretch skip this step. Fewer islands uses a wider tolerance.
+
+We compared Balanced with [the previous build](https://github.com/codepawl/foil/commit/5c6ea1088b1e3f84b336088d03600423f6215cee) on [the same 12 meshes](results/automatic_cleanup.csv).
+Six meshes needed fewer islands. The other six kept their island counts.
+
+| Balanced | Total islands | Area error | Stretch ratio | Atlas in use |
+| --- | ---: | ---: | ---: | ---: |
+| Before cleanup | 5,612 | 5.64% | 1.168 | 58.58% |
+| With cleanup | 4,590 | 5.60% | 1.167 | 58.79% |
+
+Neither run had flipped surface triangles or triangle pairs sharing more than `1e-12` square UV units.
+
+### Earlier preset comparison
+
+Before automatic cleanup, we ran the [12 benchmark meshes](data/meshes/manifest.json) through the Rust API with a four pixel margin at 1024.
 Each run used 24 rays per edge, automatic front direction and symmetry off.
 The table sums island counts and averages the other columns across meshes.
 

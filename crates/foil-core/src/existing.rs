@@ -83,6 +83,7 @@ pub(crate) fn pack_edited(
     let rules = pack::PackRules {
         lock_rotation: edit.lock_rotation,
         paired: false,
+        minimum_coverage: None,
         reserved: &obstacles,
     };
     let (mut output, coverage) = pack::pack_constrained(
@@ -214,7 +215,7 @@ fn corner_ids(input: &UvOutput, mesh: &MeshInput) -> Result<Vec<[usize; 3]>, Str
     Ok(faces)
 }
 
-fn islands(
+pub(crate) fn islands(
     input: &UvOutput,
     config: &UnwrapConfig,
     materials: &[u32],

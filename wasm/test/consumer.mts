@@ -1,5 +1,5 @@
-import { loadFoil, type UvResult } from "@codepawlhq/foil";
-import { unwrap, optimize, pack } from "@codepawlhq/foil/three";
+import { loadFoil, type Diagnostics, type UvLayout, type UvResult } from "@codepawlhq/foil";
+import { cleanup, diagnose, optimize, pack, packMany, straighten, unwrap } from "@codepawlhq/foil/three";
 import { PlaneGeometry, type BufferGeometry } from "three";
 
 const input = new PlaneGeometry();
@@ -37,3 +37,27 @@ await unwrap(input, { cornerUvs });
 await optimize(input, { lockRotation: true });
 // @ts-expect-error The pin mask contains numbers.
 foil.optimizeUvs({ ...triangle, cornerUvs, pinnedCorners: [false, true, false] });
+
+const report: Diagnostics = await diagnose(result, { sourceChannel: "uv1", worker: true, tinyPx: 16 });
+const stretch: number = report.faces[0].stretch;
+const atlasMeshes: BufferGeometry[] = await packMany([input, input], {
+  density: 768, tileStart: 1011, tileCount: 2, edits: [{ selectedFaces }, {}],
+});
+await pack(input, { density: 512, selectedFaces });
+await unwrap(input, { protectedEdges: new Uint32Array([1, 2]), front: "-x" });
+await cleanup(input, { maxFaces: 4, forcedSeams: [1, 2] });
+await straighten(input, { faceGroups: [0, 0], lockRotation: true });
+const existing = { ...triangle, cornerUvs };
+const layouts: UvLayout[] = foil.packAtlas({ meshes: [existing], density: 128 });
+const inspected: Diagnostics = foil.diagnoseUvs({ ...existing, stretchLimit: 1.25 });
+foil.cleanupUvs({ ...existing, maxFaces: 8 });
+foil.straightenUvs({ ...existing, faceGroups: [0] });
+foil.unwrapPainted({ ...triangle, preferredEdges: [0, 1] });
+// @ts-expect-error Each strip needs source polygon IDs.
+await straighten(input);
+// @ts-expect-error Put masks in edits for each geometry.
+await packMany([input], { pinnedCorners });
+// @ts-expect-error Diagnostics read from the source channel and have no output channel.
+await diagnose(input, { channel: "uv2" });
+// @ts-expect-error Atlas packing requires existing UVs on each mesh.
+foil.packAtlas({ meshes: [triangle] });
