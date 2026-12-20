@@ -125,3 +125,46 @@ fn compact_fits_more_of_the_same_seven_panels() {
     };
     assert!(area("compact") > area("balanced") + 0.05);
 }
+
+#[test]
+fn mirrored_triangles_fill_the_tile_without_losing_pair_alignment() {
+    let mut mesh = MeshInput {
+        positions: vec![],
+        faces: vec![],
+        face_groups: vec![],
+        forced_seams: vec![],
+    };
+    for (width, height) in [(1., 2.), (3., 1.), (5., 1.75), (2., 2.5)] {
+        let v = mesh.positions.len();
+        let y = v as f64 / 2.;
+        for sign in [-1., 1.] {
+            mesh.positions.extend([
+                [sign, y, 0.],
+                [sign, y + height, 0.],
+                [sign * (1. + width), y, 0.],
+            ]);
+        }
+        mesh.faces
+            .extend([[v, v + 1, v + 2], [v + 3, v + 5, v + 4]]);
+    }
+    let (atlas, count) = unwrap(&mesh, "balanced", "x", "auto");
+    assert_eq!(count, 8);
+    let mut area = 0.0;
+    for pair in atlas.face_uvs.chunks_exact(2) {
+        let left = pair[0].map(|i| atlas.uvs[i]);
+        let [a, b, c] = left;
+        let [d, f, e] = pair[1].map(|i| atlas.uvs[i]);
+        let axis_twice = a[0] + d[0];
+        for (p, q) in left.into_iter().zip([d, e, f]) {
+            assert!((p[0] + q[0] - axis_twice).abs() < 1e-10);
+            assert!((p[1] - q[1]).abs() < 1e-10);
+            assert!(q[0] - p[0] >= 4. / 1024.);
+        }
+        area += (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+    }
+    // The original square search covered 45.65% of the tile.
+    assert!(area > 0.49, "paired coverage {area}");
+    let compact = ArtistOptions::from_names("compact", "x", "auto").unwrap();
+    let (_, stats) = unwrap_with_options(&mesh, &UnwrapConfig::default(), &compact).unwrap();
+    assert!(stats.pack_scale + 1e-10 >= area);
+}
