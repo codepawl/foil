@@ -112,14 +112,14 @@ fn assert_pair(uvs: &[[f64; 2]], margin: f64) {
 
 #[test]
 fn mirrored_pairs_remain_adjacent_at_one_scale_with_or_without_rotation() {
-    for lock_rotation in [false, true] {
+    for (lock_rotation, fast_mode) in [(false, false), (true, true), (true, false)] {
         let mut charts = Vec::new();
         for points in [TRIANGLE, TRIANGLE.map(|[x, y]| [x * 0.5, y * 0.5])] {
             charts.push(chart(charts.len(), points));
             charts.push(chart(charts.len(), points.map(|[x, y]| [-x, y])));
         }
         let config = UnwrapConfig {
-            fast_mode: lock_rotation,
+            fast_mode,
             resolution: 512,
             ..Default::default()
         };

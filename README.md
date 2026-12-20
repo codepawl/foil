@@ -202,9 +202,19 @@ With **Lock rotation** on, Balanced used 53.09% of the tile on average, down fro
 The island count and area error stayed the same. [Compare the 12 layouts](results/rotation_lock.csv).
 With the new constraints off, all four presets reproduced the same atlas coordinates and indices as commit `8d39b12`.
 
-On a separate Suzanne with 12,500 polygons, we used Fewer Islands, front negative Y and symmetry X.
-Previously 12 of 21 pairs differed by more than five degrees after reflection. Now all 21 pairs match.
-The layout kept 42 islands and 4.675% area error. Tile use fell from 59.34% to 53.15%.
+### How tightly do mirrored pairs fit?
+
+With symmetry on, foil tries extra placements to fill gaps around wide pairs. It keeps the earlier layout unless every pair fits at a larger scale.
+The extra search takes time. Fast mode skips it.
+
+On Suzanne with 12,500 polygons, Fewer Islands with front negative Y and symmetry X used 54.76% of the tile, up from 53.15%.
+All 21 pairs stayed aligned and area error held at 4.675%. Packing the halves independently used 59.34% but left 12 pairs misaligned by over five degrees.
+
+The 12 original meshes include asymmetric shapes. To test the packer, we paired each model with a reflected copy and ran Balanced with symmetry X.
+We removed duplicate and degenerate triangles from these copies before both runs. The originals stayed unchanged.
+
+Compared with `484c0d4`, [mean tile use](results/mirrored_pairs.csv) rose from 51.04% to 52.64%. Seven layouts improved and five stayed the same.
+With symmetry off, all 12 original meshes produced identical coordinates and indices.
 
 ## Earlier results against xatlas
 

@@ -213,6 +213,13 @@ pub(crate) struct PackRules<'a> {
     pub reserved: &'a [[[f64; 2]; 3]],
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum PlacementGoal {
+    Square,
+    Area,
+    FirstRowArea,
+}
+
 struct Search {
     lock_rotation: bool,
     paired: bool,
@@ -297,13 +304,14 @@ pub(crate) fn pack_constrained(
         theoretical_max_scale = theoretical_max_scale.min(std::f64::consts::SQRT_2 / longest_side);
     }
     let initial_probe = 0.78 * theoretical_max_scale;
-    let mut try_scale = |order: &[usize], scale| {
+    let mut try_scale = |order: &[usize], scale, goal| {
         try_pack_at_scale(
             &charts,
             &base_rotations,
             order,
             scale,
             &search,
+            goal,
             &mut board,
             &mut rotated_scratch,
             &mut dilation_scratch,
@@ -315,7 +323,7 @@ pub(crate) fn pack_constrained(
     let mut best_scale = 0.02 * theoretical_max_scale;
     let mut best_placements: Vec<PlacedChart> = Vec::new();
 
-    if let Some(placements) = try_scale(&order, initial_probe) {
+    if let Some(placements) = try_scale(&order, initial_probe, PlacementGoal::Square) {
         best_scale = initial_probe;
         best_placements = placements;
     } else {
@@ -324,7 +332,7 @@ pub(crate) fn pack_constrained(
         // Keep probing down to a single cell when fixed UVs leave a narrow gap.
         let shrink_steps = if search.reserved.is_some() { 18 } else { 10 };
         for _shrink in 0..shrink_steps {
-            if let Some(placements) = try_scale(&order, low) {
+            if let Some(placements) = try_scale(&order, low, PlacementGoal::Square) {
                 best_scale = low;
                 best_placements = placements;
                 break;
@@ -337,7 +345,7 @@ pub(crate) fn pack_constrained(
     let binary_steps = if fast_mode { 5 } else { 7 };
     for _step in 0..binary_steps {
         let mid = 0.5 * (low + high);
-        if let Some(placements) = try_scale(&order, mid) {
+        if let Some(placements) = try_scale(&order, mid, PlacementGoal::Square) {
             best_scale = mid;
             best_placements = placements;
             low = mid;
@@ -346,21 +354,46 @@ pub(crate) fn pack_constrained(
         }
     }
 
+    // Keep both searches independent. Starting the pair trials at Compact's
+    // winning scale can skip a denser layout found by Balanced.
+    let original_scale = best_scale;
+
     // Try long thin islands first. Only replace the original layout if
     // the same gutter fits at a larger scale.
     if compact && !best_placements.is_empty() {
-        let original = order.clone();
-        order.sort_by(|&a, &b| extents[b].total_cmp(&extents[a]));
-        if order != original {
+        let mut longest_first = order.clone();
+        longest_first.sort_by(|&a, &b| extents[b].total_cmp(&extents[a]));
+        if longest_first != order {
             let mut upper = theoretical_max_scale;
             for _ in 0..8 {
                 let scale = 0.5 * (best_scale + upper);
-                if let Some(placements) = try_scale(&order, scale) {
+                if let Some(placements) = try_scale(&longest_first, scale, PlacementGoal::Square) {
                     best_scale = scale;
                     best_placements = placements;
                 } else {
                     upper = scale;
                 }
+            }
+        }
+    }
+
+    // A mirror pair can be twice as wide as a single island. Favor rotations
+    // that leave a smaller bounding rectangle, then try the first open row
+    // when the square search left fragmented space. Keep the original layout
+    // unless every pair fits at a larger common scale.
+    if rules.paired && !fast_mode && !best_placements.is_empty() {
+        let mut goal = PlacementGoal::Area;
+        for factor in [1.015, 1.025, 1.045, 1.075, 1.12] {
+            let scale = original_scale * factor;
+            let mut candidate = try_scale(&order, scale, goal);
+            if candidate.is_none() && goal == PlacementGoal::Area {
+                goal = PlacementGoal::FirstRowArea;
+                candidate = try_scale(&order, scale, goal);
+            }
+            let Some(placements) = candidate else { break };
+            if scale > best_scale {
+                best_scale = scale;
+                best_placements = placements;
             }
         }
     }
@@ -501,6 +534,7 @@ fn try_pack_at_scale(
     order: &[usize],
     scale: f64,
     search: &Search,
+    goal: PlacementGoal,
     board: &mut BoardState,
     rotated_scratch: &mut Vec<[f64; 2]>,
     dilation_scratch: &mut Vec<u64>,
@@ -532,6 +566,7 @@ fn try_pack_at_scale(
             (&ANGLES_2, true)
         };
 
+        let tight_pair = goal != PlacementGoal::Square;
         let mut best_choice: Option<Placement> = None;
 
         for &delta_angle in angle_offsets {
@@ -545,7 +580,12 @@ fn try_pack_at_scale(
             }
             let height_cells = height as usize + 1;
             let single_width = width as usize + 1;
-            let width_cells = if search.paired {
+            // Round the two halves together. Leave enough extra space for
+            // conversion of both UV coordinates to single precision.
+            let gap = (2 * half_margin) as f64 / GRID_SIZE as f64 + f32::EPSILON as f64;
+            let width_cells = if tight_pair {
+                ((2.0 * (max_x - min_x) + gap) * GRID_SIZE as f64).ceil() as usize + 1
+            } else if search.paired {
                 2 * single_width + 2 * half_margin
             } else {
                 single_width
@@ -556,7 +596,11 @@ fn try_pack_at_scale(
             }
 
             // Even at the origin this rotation cannot beat the current placement.
-            let minimum_score = (width_cells.max(height_cells) + 2 * half_margin) * 4;
+            let minimum_score = if tight_pair {
+                (width_cells + 2 * half_margin) * (height_cells + 2 * half_margin)
+            } else {
+                (width_cells.max(height_cells) + 2 * half_margin) * 4
+            };
             if best_choice.as_ref().is_some_and(|best| minimum_score >= best.cost) {
                 continue;
             }
@@ -564,7 +608,11 @@ fn try_pack_at_scale(
             // Mirror the rotated footprint about a vertical line in the gap.
             // The pair is tested and stamped as a unit. Opposite rotations
             // preserve the reflection even when the packer picks a new angle.
-            let separation = (single_width + 2 * half_margin) as f64 / GRID_SIZE as f64;
+            let separation = if tight_pair {
+                max_x - min_x + gap
+            } else {
+                (single_width + 2 * half_margin) as f64 / GRID_SIZE as f64
+            };
             let triangles = chart.disk.local_faces.iter().map(|face| face.map(|i| rotated_scratch[i]));
             let reflected = search.paired.then(|| {
                 triangles.clone().map(|triangle| {
@@ -581,7 +629,13 @@ fn try_pack_at_scale(
                 dilation_scratch,
             );
 
-            if let Some((gx, gy, cost)) = find_fit(board, &mask, first_fit_only, fast_mode) {
+            let first_row = first_fit_only || goal == PlacementGoal::FirstRowArea;
+            if let Some((gx, gy, score)) = find_fit(board, &mask, first_row, fast_mode) {
+                let cost = if tight_pair {
+                    (gx + mask.width_cells) * (gy + mask.height_cells)
+                } else {
+                    score
+                };
                 if best_choice.as_ref().is_none_or(|best| cost < best.cost) {
                     best_choice = Some(Placement {
                         gx, gy, cost, rotation, min_x, min_y, max_x, separation, mask,

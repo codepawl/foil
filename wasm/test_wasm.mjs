@@ -384,3 +384,28 @@ test("reject invalid masks, material IDs and missing source UVs before reading W
   const result = unwrapAndPack({ ...square, selectedFaces: [1,1], pinnedCorners: new Uint8Array(6) });
   assert.deepEqual(result.uvs, unwrapAndPack(square).uvs);
 });
+
+test("mirror packing preserves the gutter after Float32 conversion", async () => {
+  const { unwrapAndPack } = loadFoilWasmSync(await readFile(WASM_PATH));
+  const positions = [];
+  const faces = [];
+  for (const [width, height] of [[1,1], [3,1.75], [5,2.5]]) {
+    const index = positions.length / 3;
+    const y = index / 2;
+    for (const side of [-1, 1]) {
+      positions.push(side,y,0, side,y + height,0, side * (1 + width),y,0);
+    }
+    faces.push(index,index + 1,index + 2, index + 3,index + 5,index + 4);
+  }
+  const result = unwrapAndPack({ positions, faces, symmetry: "x" });
+  assertValidUvResult(positions, faces, result, "paired triangles");
+  assert.ok(result.stats.pack_scale > 0.60);
+  for (let pair = 0; pair < faces.length; pair += 6) {
+    for (const [left, right] of [[0,3], [1,5], [2,4]]) {
+      const a = 2 * result.faceUvs[pair + left];
+      const b = 2 * result.faceUvs[pair + right];
+      assert.equal(result.uvs[a + 1], result.uvs[b + 1]);
+      assert.ok(result.uvs[b] - result.uvs[a] >= 4 / 1024);
+    }
+  }
+});
