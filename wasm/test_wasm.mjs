@@ -316,6 +316,98 @@ const square = {
   faces: [0,1,2, 0,2,3],
 };
 
+const squareUvs = { ...square, cornerUvs: [0,0, 1,0, 1,1, 0,0, 1,1, 0,1] };
+
+test("UV tools reject malformed JSON and oversized buffers before reading past the allocation", async () => {
+  const { instance } = await WebAssembly.instantiate(await readFile(WASM_PATH));
+  const { memory, uv_tools_json, alloc_bytes, free_bytes } = instance.exports;
+  const pointer = alloc_bytes(1);
+  new Uint8Array(memory.buffer)[pointer] = 123; // Incomplete JSON object.
+  for (const length of [0, 1, 64 * 1024 * 1024 + 1]) {
+    const output = uv_tools_json(pointer, length);
+    const header = new DataView(memory.buffer, output, 20);
+    assert.equal(header.getUint32(4, true), 1);
+    assert.equal(header.getUint32(0, true), 20 + header.getUint32(16, true));
+    free_bytes(output, header.getUint32(0, true));
+  }
+  free_bytes(pointer, 1);
+});
+
+test("diagnostics map stretch, overlap and winding to the source triangles", async () => {
+  const foil = loadFoilWasmSync(await readFile(WASM_PATH));
+  const report = foil.diagnoseUvs({ ...squareUvs, resolution: 512 });
+  assert.equal(report.islandCount, 1);
+  assert.equal(report.overlapPairs, 0);
+  assert.equal(report.closePairs, 0);
+  assert.equal(report.density, 512);
+  assert.equal(report.faces.length, 2);
+  for (const face of report.faces) {
+    assert.equal(face.stretch, 1);
+    assert.equal(face.flags, 0);
+    assert.equal(face.density, report.density);
+  }
+  const stretched = foil.diagnoseUvs({
+    ...square, cornerUvs: [0,0, 1,0, 1,0.25, 0,0, 1,0.25, 0,0.25], stretchLimit: 2,
+  });
+  assert.ok(stretched.faces.every(face => (face.flags & 32) && Math.abs(face.stretch - 4) < 1e-6));
+  const overlap = foil.diagnoseUvs({ ...square, cornerUvs: [0,0, 1,0, 1,1, 0,0, 1,1, 1,0] });
+  assert.equal(overlap.overlapPairs, 1);
+  assert.ok(overlap.faces.every(face => face.flags & 4));
+  assert.ok(overlap.faces[1].flags & 1);
+});
+
+test("packAtlas keeps each mesh separate at a fixed density across a UDIM row break", async () => {
+  const foil = await loadFoilWasm(await readFile(WASM_PATH));
+  const input = { meshes: [squareUvs, squareUvs], density: 768, resolution: 1024, tileStart: 1010 };
+  assert.throws(() => foil.packAtlas(input), /density/i);
+  const packed = foil.packAtlas({ ...input, tileCount: 2 });
+  assert.equal(packed.length, 2);
+  const tiles = new Set();
+  for (const result of packed) {
+    assert.ok(result.uvs instanceof Float32Array);
+    assert.ok(result.faceUvs instanceof Uint32Array);
+    const cornerUvs = expandCorners(result);
+    const report = foil.diagnoseUvs({ ...square, cornerUvs });
+    assert.ok(Math.abs(report.density - 768) < 0.002);
+    for (let index = 0; index < cornerUvs.length; index += 2) {
+      tiles.add(1001 + Math.floor(cornerUvs[index]) + 10 * Math.floor(cornerUvs[index + 1]));
+    }
+  }
+  assert.deepEqual(tiles, new Set([1010, 1011]));
+});
+
+test("painted seams reject conflicts without affecting subsequent calls", async () => {
+  const foil = loadFoilWasmSync(await readFile(WASM_PATH));
+  const protectedEdges = new Uint32Array([0,2]);
+  assert.throws(() => foil.unwrapPainted({ ...square, protectedEdges, forcedSeams: [2,0] }), /conflict/i);
+  assert.throws(() => foil.unwrapPainted({ ...square, protectedEdges, symmetry: "x" }), /symmetry/i);
+  const result = foil.unwrapPainted({ ...square, protectedEdges });
+  assertValidUvResult(square.positions, square.faces, result, "protected diagonal");
+  assert.equal(result.faceUvs[0], result.faceUvs[3]);
+  assert.equal(result.faceUvs[2], result.faceUvs[4]);
+  const preferred = foil.unwrapPainted({ ...square, preferredEdges: [2,0] });
+  assertValidUvResult(square.positions, square.faces, preferred, "preferred diagonal");
+});
+
+test("UV tools reject invalid counts, masks, controls and oversized input", async () => {
+  const foil = loadFoilWasmSync(await readFile(WASM_PATH));
+  assert.throws(() => foil.packAtlas({ meshes: [] }), /meshes/);
+  assert.throws(() => foil.packAtlas({ meshes: Array(1025).fill(squareUvs) }), /meshes/);
+  assert.throws(() => foil.packAtlas({ meshes: [squareUvs], tileStart: 1999, tileCount: 2 }), /UDIM/);
+  assert.throws(() => foil.packAtlas({ meshes: [squareUvs], density: -1 }), /density/);
+  assert.throws(() => foil.cleanupUvs({ ...squareUvs, maxFaces: 129 }), /128/);
+  assert.throws(() => foil.cleanupUvs({ ...squareUvs, selectedFaces: [1,2] }), /selectedFaces/);
+  assert.throws(() => foil.straightenUvs(squareUvs), /faceGroups/);
+  assert.throws(() => foil.unwrapPainted({ ...square, preferredEdges: [0] }), /preferredEdges/);
+  assert.throws(() => foil.unwrapPainted({ ...square, protectedEdges: [-1,2] }), /protectedEdges/);
+  assert.throws(() => foil.diagnoseUvs({ ...squareUvs, faces: { length: 6_000_003 } }), /triangles/);
+  assert.throws(() => foil.diagnoseUvs(square), /cornerUvs/);
+  assert.throws(() => foil.diagnoseUvs({ ...squareUvs, tinyPx: NaN }), /tinyPx/);
+  assert.throws(() => foil.unwrapAndPack({ ...square, protectedEdges: [0,2] }), /unwrapPainted/);
+  assert.throws(() => foil.packUvs({ ...squareUvs, density: 10 }), /packAtlas/);
+  assert.equal(foil.diagnoseUvs(squareUvs).faces.length, 2);
+});
+
 test("material IDs split shared edges only where the material changes", async () => {
   const foil = loadFoilWasmSync(await readFile(WASM_PATH));
   const cornerUvs = [0,0, 1,0, 1,1, 0,0, 1,1, 0,1];

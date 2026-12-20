@@ -98,6 +98,87 @@ const edited = await pack(plane, {
 
 For pins or a partial selection, `unwrap` reads `sourceChannel` just like `pack`. The source defaults to `uv`. The packer leaves room for fixed triangles and reports an error if the remaining islands cannot fit.
 
+## Inspect stretch and overlap
+
+Build from source for these tools. `diagnose` reads a UV channel without changing the geometry. Its `faces` array follows the triangle order.
+This preview colors uniform triangles blue, stretched triangles red and degenerate triangles yellow.
+
+```js
+import * as THREE from "three";
+import { diagnose } from "@codepawlhq/foil/three";
+
+const source = new THREE.PlaneGeometry(2, 1);
+const report = await diagnose(source, { resolution: 1024, worker: true });
+const display = source.index ? source.toNonIndexed() : source.clone();
+const colors = [];
+for (const { flags, stretch } of report.faces) {
+  const red = Math.min(1, stretch - 1);
+  const rgb = flags & 2 ? [1, 1, 0] : [red, 0, 1 - red];
+  for (let corner = 0; corner < 3; corner++) colors.push(...rgb);
+}
+display.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+const preview = new THREE.Mesh(display, new THREE.MeshBasicMaterial({ vertexColors: true }));
+const scene = new THREE.Scene();
+scene.add(preview);
+```
+
+`stretch` divides the largest local scale by the smallest. A ratio of 1 means uniform scale. Degenerate triangles report 0.
+Each face also reports its `island` index, `density` in pixels per meter and a bit mask named `flags`.
+
+| Bit value | Meaning |
+| --- | --- |
+| 1 | Negative UV winding |
+| 2 | Degenerate triangle in 3D or UV space |
+| 4 | Overlap |
+| 8 | Island area below `tinyPx` (default 16 square pixels) |
+| 16 | Gap between islands below `marginPx` |
+| 32 | Stretch above `stretchLimit` (default 1.5) |
+
+The report includes `islandCount`, overall `density` and counts of triangle pairs that overlap (`overlapPairs`) or lack space (`closePairs`).
+
+## Paint seams and repair islands
+
+`unwrap` joins small islands when they pass the safety checks. To guide its cuts, pass flat pairs of vertex indices.
+`preferredEdges` makes cuts more likely. `protectedEdges` keeps shared edges connected. A conflict with a forced seam or material boundary stops the operation.
+For painted seams, leave symmetry off and omit `fast`, `sdLimit` and `raysPerEdge`.
+
+```js
+import { PlaneGeometry } from "three";
+import { cleanup, straighten, unwrap } from "@codepawlhq/foil/three";
+
+const strip = new PlaneGeometry(2, 1, 2, 1);
+const painted = await unwrap(strip, { preferredEdges: [1, 4], protectedEdges: [1, 3] });
+const cleaned = await cleanup(painted, { sourceChannel: "uv1", channel: "uv2", maxFaces: 8 });
+const straight = await straighten(strip, { faceGroups: [0, 0, 1, 1] });
+```
+
+`cleanup` tries to join neighboring islands on an existing UV map. Set `maxFaces` from 1 to 128 triangles. Pass `forcedSeams` to keep specific cuts.
+
+`straighten` aligns an open strip of quads. Give both triangles of each quad the same polygon ID in `faceGroups`. Select complete quads.
+Both tools respect pins and selection.
+
+## Pack separate meshes together
+
+`packMany` returns one new geometry per input in the same order. It packs all movable islands into a shared atlas.
+For density in pixels per meter, use positions in meters. The solver reads local positions and ignores object transforms.
+
+```js
+import { PlaneGeometry } from "three";
+import { packMany } from "@codepawlhq/foil/three";
+
+const [first, second] = await packMany([new PlaneGeometry(), new PlaneGeometry()], {
+  resolution: 1024, density: 768, tileStart: 1001, tileCount: 2, worker: true,
+});
+```
+
+`density: 0` fits the islands while keeping their relative sizes. A positive value sets the target density.
+If the islands cannot fit at that density, packing fails. Increase `tileCount` or reduce `density`.
+
+Choose up to 100 consecutive UDIM tiles from 1001 to 1999. The default uses only 1001. UVs outside the unit square need a material that handles UDIM tiles.
+
+For masks or material IDs, pass one object per geometry in `edits`, such as `edits: [{ selectedFaces: [1, 0] }, {}]`.
+For a single mesh, `pack` accepts the same density and tile settings. Pass masks directly to `pack`.
+
 ## Typed arrays
 
 The core entry point works without Three.js.
@@ -119,3 +200,10 @@ const relaxed = foil.optimizeUvs({ ...mesh, cornerUvs });
 Each `faceUvs` entry indexes one pair in `uvs`. The entries follow the same corner order as `faces`. Each input corner needs two numbers in `cornerUvs`. For partial unwraps or pins, supply `cornerUvs` to `unwrapAndPack` as well. The masks, `materialIds` and `lockRotation` work the same way as in Three.js.
 
 For a custom loader, pass bytes or a compiled WebAssembly module to `loadFoilWasm` or `loadFoilWasmSync`.
+
+`foil.diagnoseUvs({ ...mesh, cornerUvs })` returns the same report as `diagnose`.
+`foil.cleanupUvs`, `foil.straightenUvs` and `foil.unwrapPainted` return `{ uvs, faceUvs }`.
+`foil.packAtlas({ meshes: [{ ...mesh, cornerUvs }], density: 256 })` returns one such result per mesh.
+
+These tools accept up to 1024 meshes with 2 million triangles and 6 million vertices in total.
+The WebAssembly bridge limits JSON requests to 64 MiB and results to 128 MiB. Ordinary unwrap, pack and optimize calls still use binary buffers.

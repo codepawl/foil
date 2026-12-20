@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as THREE from "three";
 import { loadFoil } from "@codepawlhq/foil";
-import { unwrap, pack, optimize } from "@codepawlhq/foil/three";
+import { cleanup, diagnose, optimize, pack, packMany, straighten, unwrap } from "@codepawlhq/foil/three";
 
 function compareCorners(source, output) {
   assert.ok(output.index);
@@ -137,6 +137,95 @@ function uvAt(mesh, channel, corner) {
   const vertex = mesh.index.getX(corner);
   return [uv.getX(vertex), uv.getY(vertex)];
 }
+
+test("diagnostics read the requested channel and map stretch to three colors per triangle", async () => {
+  const source = new THREE.PlaneGeometry(2, 1);
+  source.setAttribute("uv1", source.attributes.uv.clone());
+  const options = { sourceChannel: "uv1", stretchLimit: 1.5 };
+  const report = await diagnose(source, { ...options, worker: true });
+  assert.deepEqual(report, await diagnose(source, options));
+  assert.equal(report.faces.length, 2);
+  const display = source.toNonIndexed();
+  const colors = [];
+  for (const face of report.faces) {
+    assert.equal(face.stretch, 2);
+    assert.ok(face.flags & 32);
+    const red = Math.min(1, face.stretch - 1);
+    for (let corner = 0; corner < 3; corner++) colors.push(red, 0, 1 - red);
+  }
+  display.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  const preview = new THREE.Mesh(display, new THREE.MeshBasicMaterial({ vertexColors: true }));
+  assert.equal(preview.geometry.attributes.color.count, source.index.count);
+  assert.equal(source.hasAttribute("color"), false);
+  assert.equal(source.attributes.position.array.length, 12);
+});
+
+test("packMany preserves geometry order, groups, draw ranges and source buffers across workers", async () => {
+  const first = new THREE.PlaneGeometry();
+  first.addGroup(0, 6, 4);
+  first.setDrawRange(0, 3);
+  first.name = "first";
+  first.morphAttributes.position = [first.attributes.normal.clone()];
+  const second = new THREE.PlaneGeometry(0.5, 1).toNonIndexed();
+  second.name = "second";
+  const sources = [first, second];
+  const selectedFaces = new Uint8Array([1, 1]);
+  const options = { density: 256, splitByMaterial: true, edits: [{ selectedFaces }, {}] };
+  const direct = await packMany(sources, options);
+  const threaded = await packMany(sources, { ...options, worker: true });
+  assert.equal(threaded.length, 2);
+  for (const [index, result] of threaded.entries()) {
+    compareCorners(sources[index], result);
+    assert.equal(result.name, sources[index].name);
+    assert.equal(sources[index].hasAttribute("uv1"), false);
+    assert.deepEqual(result.attributes.uv1.array, direct[index].attributes.uv1.array);
+    const report = await diagnose(result, { sourceChannel: "uv1" });
+    assert.ok(Math.abs(report.density - 256) < 0.001);
+  }
+  assert.deepEqual([...selectedFaces], [1, 1]);
+  const tile = await pack(first, { density: 256, tileStart: 1011, worker: true });
+  for (let corner = 0; corner < 6; corner++) {
+    const [, v] = uvAt(tile, "uv1", corner);
+    assert.ok(v >= 1 && v <= 2);
+  }
+  await assert.rejects(packMany(sources, { edits: [{}] }), /edits/);
+  await assert.rejects(packMany(sources, { density: 2048, worker: true }), /density/i);
+  assert.equal(first.hasAttribute("uv1"), false);
+});
+
+test("painted unwrap and cleanup honor the diagonal of a split plane", async () => {
+  const source = new THREE.PlaneGeometry();
+  const protectedEdges = new Uint32Array([1, 2]);
+  const joined = await unwrap(source, { protectedEdges, worker: true });
+  compareCorners(source, joined);
+  assert.equal(joined.attributes.position.count, 4);
+  await assert.rejects(unwrap(source, { protectedEdges, preferredEdges: [2, 1], worker: true }), /conflict/i);
+  assert.deepEqual([...protectedEdges], [1, 2]);
+  const split = await unwrap(source, { forcedSeams: [1, 2] });
+  const settings = { sourceChannel: "uv1", channel: "uv2", maxFaces: 2 };
+  const cleaned = await cleanup(split, { ...settings, worker: true });
+  const retained = await cleanup(split, { ...settings, forcedSeams: [split.index.getX(1), split.index.getX(2)] });
+  assert.equal((await diagnose(cleaned, { sourceChannel: "uv2" })).islandCount, 1);
+  assert.equal((await diagnose(retained, { sourceChannel: "uv2" })).islandCount, 2);
+  assert.equal(split.hasAttribute("uv2"), false);
+});
+
+test("straighten maps both quads of a sheared strip to a rectangle", async () => {
+  const strip = new THREE.PlaneGeometry(2, 1, 2, 1);
+  const uv = strip.attributes.uv;
+  for (let vertex = 0; vertex < uv.count; vertex++) {
+    uv.setX(vertex, uv.getX(vertex) + 0.25 * uv.getY(vertex));
+  }
+  const options = { faceGroups: [0, 0, 1, 1], lockRotation: true };
+  const direct = await straighten(strip, options);
+  const threaded = await straighten(strip, { ...options, worker: true });
+  compareCorners(strip, threaded);
+  assert.deepEqual(threaded.attributes.uv1.array, direct.attributes.uv1.array);
+  const result = await diagnose(threaded, { sourceChannel: "uv1" });
+  assert.equal(result.islandCount, 1);
+  assert.ok(result.faces.every(face => Math.abs(face.stretch - 1) < 1e-5));
+  await assert.rejects(straighten(strip, { faceGroups: [0, 0] }), /faceGroups/);
+});
 
 test("pins and partial selections read the requested UV layer without detaching masks", async () => {
   const source = new THREE.PlaneGeometry();
