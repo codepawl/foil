@@ -1,6 +1,6 @@
 # foil
 
-`foil` unwraps a 3D mesh into a UV atlas. You give it triangles. It chooses the seams, flattens each piece and packs the pieces into one square texture.
+`foil` unwraps a 3D mesh into a UV atlas. You give it triangles. It chooses the seams, flattens each piece and packs the pieces into one square texture by default.
 
 `foil` runs in Blender, Three.js, Rust and the command line. The WebAssembly core has no JavaScript dependencies. [CodePawl](https://codepawl.com) makes it.
 
@@ -34,7 +34,7 @@ Optimization keeps island boundaries and tile offsets fixed. Both operations rej
 
 ## Check and edit UVs
 
-These tools require a [Blender source build](blender/README.md#build-and-check-a-local-zip) or a [local npm package](wasm/README.md#build-the-package-locally).
+Install [foil for Blender](blender/README.md#install) or the [npm package](wasm/README.md#install) at version `0.2.0` or later.
 In the UV Editor, press **N** and open **foil**. The 3D Viewport menus still work.
 
 | Goal | Blender | Three.js |
@@ -54,7 +54,7 @@ In Rust, use `foil_core::tools::run_tools` with a `ToolRequest`. Pass positions 
 
 ## Choose how to unwrap
 
-Build from source to use the artist controls. The 0.1.0 downloads use the original settings.
+Start with `balanced`. It checks whether joining small islands improves the [finished layout](#automatic-cleanup).
 
 | Preset | When to use it | Tradeoff |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ The plane runs through the center of the bounding box. Split polygons along that
 Matching halves need the same polygon outlines. Pass polygon IDs when the two sides use different quad diagonals.
 Turn symmetry off to allow islands to cross the center.
 
-For a model facing negative Y, try these settings in a local build.
+For a model facing negative Y, try these settings.
 
 ```js
 const atlas = await unwrap(geometry, { preset: "fewer-islands", front: "-y", symmetry: "x" });
@@ -84,9 +84,9 @@ In Rust, pass `&ArtistOptions::from_names("fewer-islands", "x", "-y")?` as the t
 
 ## Edit part of a UV map
 
-These controls require a source build. Choose the map you want to edit before you start.
+Choose the map you want to edit before you start.
 
-| Goal | [Blender](blender/README.md#edit-uvs-in-a-local-build) | [Three.js](wasm/README.md#edit-part-of-a-uv-map) |
+| Goal | [Blender](blender/README.md#edit-uvs) | [Three.js](wasm/README.md#edit-part-of-a-uv-map) |
 | --- | --- | --- |
 | Keep a copy | Choose **New map** and enter a name | Read `sourceChannel` and write a different `channel` |
 | Reuse a map | Choose **Update active** | Set `overwrite: true` to replace a channel in the returned geometry |

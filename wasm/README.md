@@ -16,7 +16,7 @@ For [typed arrays](#typed-arrays) alone, omit `three` from the command.
 
 ### Build the package locally
 
-The published 0.1.0 package predates the UV Editor tools. Run these commands from the repository root to create a local package.
+Run these commands from the repository root to create a local package.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -60,7 +60,7 @@ Choose `uv`, `uv1`, `uv2` or `uv3` for either channel. If the output channel alr
 
 ## Choose seams for painting
 
-Build from source to use these settings. The 0.1.0 package predates the artist controls.
+Artist controls and UV tools require `@codepawlhq/foil` version `0.2.0` or later.
 Both `unwrap` and `unwrapAndPack` accept them. This example favors fewer islands and discourages cuts on the side facing positive Z.
 
 ```js
@@ -86,7 +86,7 @@ The other choices are `"y"`, `"z"` and `"off"` (default).
 
 ## Edit part of a UV map
 
-Build from source for these options. To keep a painted area in place, select only the triangles you want to change. This example repacks the second triangle of a plane into the space left by the first.
+To keep a painted area in place, select only the triangles you want to change. This example repacks the second triangle of a plane into the space left by the first.
 
 ```js
 import { PlaneGeometry } from "three";
@@ -112,7 +112,7 @@ For pins or a partial selection, `unwrap` reads `sourceChannel` just like `pack`
 
 ## Inspect stretch and overlap
 
-Build from source for these tools. `diagnose` reads a UV channel without changing the geometry. Its `faces` array follows the triangle order.
+`diagnose` reads a UV channel without changing the geometry. Its `faces` array follows the triangle order.
 This preview colors uniform triangles blue, stretched triangles red and degenerate triangles yellow.
 
 ```js

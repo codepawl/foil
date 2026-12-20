@@ -1,6 +1,6 @@
 [package]
 name = "foil-cli"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 description = "Command line tool that unwraps an OBJ mesh into a packed UV atlas"

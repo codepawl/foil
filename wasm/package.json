@@ -1,6 +1,6 @@
 {
   "name": "@codepawlhq/foil",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Unwrap, pack and optimize UVs in WebAssembly with an optional Three.js adapter",
   "license": "MIT",
   "homepage": "https://github.com/codepawl/foil#use-threejs",
