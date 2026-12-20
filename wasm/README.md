@@ -14,6 +14,18 @@ npm install @codepawlhq/foil three
 For TypeScript, install the matching version of `@types/three` as a development dependency.
 For [typed arrays](#typed-arrays) alone, omit `three` from the command.
 
+### Build the package locally
+
+The published 0.1.0 package predates the UV Editor tools. Run these commands from the repository root to create a local package.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo build --locked --release -p foil-wasm --target wasm32-unknown-unknown
+npm pack ./wasm
+```
+
+Install the resulting `.tgz` file in the consuming project with `npm install /path/to/package.tgz three`.
+
 ## Three.js
 
 The adapter returns a new indexed `BufferGeometry`. It keeps the original `uv` channel and writes to `uv1` by default.
@@ -138,7 +150,7 @@ The report includes `islandCount`, overall `density` and counts of triangle pair
 
 ## Paint seams and repair islands
 
-`unwrap` joins small islands when they pass the safety checks. To guide its cuts, pass flat pairs of vertex indices.
+Balanced and Compact try joining tiny islands when you unwrap without painted cuts or fast mode. To guide its cuts, pass flat pairs of vertex indices.
 `preferredEdges` makes cuts more likely. `protectedEdges` keeps shared edges connected. A conflict with a forced seam or material boundary stops the operation.
 For painted seams, leave symmetry off and omit `fast`, `sdLimit` and `raysPerEdge`.
 
@@ -171,6 +183,7 @@ const [first, second] = await packMany([new PlaneGeometry(), new PlaneGeometry()
 });
 ```
 
+Shared atlases and UDIM layouts support margins up to 1/16 of the texture width.
 `density: 0` fits the islands while keeping their relative sizes. A positive value sets the target density.
 If the islands cannot fit at that density, packing fails. Increase `tileCount` or reduce `density`.
 

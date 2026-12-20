@@ -10,6 +10,8 @@ mod fast_hash;
 mod existing;
 pub use existing::{optimize_uvs, pack_uvs};
 pub mod bvh;
+pub mod diagnostics;
+pub mod tools;
 pub mod mesh;
 pub mod pack;
 pub mod parameterize;
@@ -280,7 +282,7 @@ pub fn unwrap_with_options(
         paired: options.symmetry.is_some(),
         ..Default::default()
     };
-    unwrap_constrained(input, config, options, &[], &rules)
+    unwrap_constrained(input, config, options, &[], &rules, None)
 }
 
 fn unwrap_constrained(
@@ -289,6 +291,7 @@ fn unwrap_constrained(
     options: &ArtistOptions,
     materials: &[u32],
     rules: &pack::PackRules<'_>,
+    paint: Option<&tools::Paint>,
 ) -> Result<(UvOutput, UnwrapStats), String> {
     if input.positions.is_empty() || input.faces.is_empty() {
         return Err("Input mesh has no vertices or faces".to_string());
@@ -315,8 +318,12 @@ fn unwrap_constrained(
         0
     };
     let balance = !config.fast_mode && options.preset != UnwrapPreset::LowStretch;
+    let mut alternative = None;
     let mut solve = |source: &MeshInput| {
-        let prepared = mesh::PreparedMesh::from_input(source);
+        let mut prepared = mesh::PreparedMesh::from_input(source);
+        if let Some(paint) = paint {
+            paint.lock(&mut prepared);
+        }
         if options.symmetry.is_none() {
             edge_count = prepared.edges.len();
         }
@@ -336,6 +343,9 @@ fn unwrap_constrained(
             };
             artist::protect_front(&prepared, &mut cut_costs, view);
         }
+        if let Some(paint) = paint {
+            paint.bias(&prepared, &mut cut_costs);
+        }
         visibility_ms = timer.elapsed_ms_and_reset();
 
         let initial_charts = segment::build_disk_charts(&prepared, &cut_costs);
@@ -353,12 +363,17 @@ fn unwrap_constrained(
         let (mut charts, splits) =
             parameterize::parameterize_charts(&prepared, initial_charts, &cut_costs, &settings);
         if options.preset == UnwrapPreset::FewerIslands {
-            charts = join::merge_small_charts(&prepared, charts, &cut_costs);
+            charts = join::merge_small_charts(&prepared, charts, &cut_costs, join::SMALL, false);
+        } else if balance && paint.is_none() && charts.len() > 1 && charts.iter().any(|chart| chart.disk.global_faces.len() <= 4) {
+            let joined = join::merge_small_charts(&prepared, charts.clone(), &cut_costs, 4, true);
+            if joined.len() < charts.len() {
+                alternative = Some(joined);
+            }
         }
         // Correct area before reflection so different diagonals on the
         // matching quads cannot move corresponding corners independently.
         if balance && options.symmetry.is_some() {
-            for chart in &mut charts {
+            for chart in charts.iter_mut().chain(alternative.iter_mut().flatten()) {
                 parameterize::balance_area(chart);
             }
         }
@@ -369,8 +384,8 @@ fn unwrap_constrained(
         Some(axis) => symmetry::symmetric_charts(&pipeline_input, axis as usize, solve)?,
         None => solve(&pipeline_input),
     };
-    let chart_count = charts.len();
-    let (uv_output, pack_scale) = pack::pack_constrained(
+    let mut chart_count = charts.len();
+    let (mut uv_output, mut pack_scale) = pack::pack_constrained(
         &input.positions,
         &input.faces,
         charts,
@@ -379,6 +394,26 @@ fn unwrap_constrained(
         options.preset == UnwrapPreset::Compact,
         rules,
     )?;
+    // The joined islands may be harder to pack or relax than their originals.
+    // Compare the finished layouts, including mirrored faces and fixed obstacles.
+    let alternative = alternative.and_then(|charts| match options.symmetry {
+        Some(axis) => symmetry::symmetric_charts(&pipeline_input, axis as usize, |_| (charts,0))
+            .ok().map(|(paired,_)| paired),
+        None => Some(charts),
+    });
+    if let Some(charts) = alternative {
+        let count = charts.len();
+        let trial = pack::PackRules { minimum_coverage: Some(pack_scale), ..*rules };
+        if let Ok((candidate, coverage)) = pack::pack_constrained(
+            &input.positions, &input.faces, charts, config, options.symmetry.is_none(), false, &trial,
+        ) {
+            if join::safe_layout(&pipeline_input, &uv_output, &candidate) {
+                chart_count = count;
+                uv_output = candidate;
+                pack_scale = coverage;
+            }
+        }
+    }
     let pack_ms = timer.elapsed_ms_and_reset();
 
     Ok((

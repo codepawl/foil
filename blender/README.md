@@ -65,13 +65,14 @@ The check covers the active map. It leaves UVs and materials intact.
 4. Set **Density (px/m)** to a target or leave it at `0` to fit automatically.
 5. Confirm the settings. Each mesh gets its own map with coordinates in the same atlas.
 
+Shared atlases and UDIM layouts support margins up to 1/16 of the texture width.
 Density uses world scale and the scene's unit scale. Fixed islands keep their coordinates.
 If a target needs more room, add tiles or reduce the density. The maps stay intact when packing fails.
 For a single mesh, use **Pack islands** and press **F9** for the same controls.
 
 ### Clean up or straighten islands
 
-**Unwrap** checks whether it can safely join small islands. To run that step on an existing map, choose **Clean up islands**.
+[Automatic cleanup](../README.md#automatic-cleanup) checks small islands during Balanced and Compact unwrapping. To run that step on an existing map, choose **Clean up islands**.
 **Max triangles** sets the size limit for small islands.
 
 1. In Edit Mode, select an open strip of quads with cuts on both sides.
@@ -92,7 +93,9 @@ Clear conflicting seams or weights before unwrapping. Turn off **Use seam weight
 1. Choose the source UV map under **Object Data Properties > UV Maps**.
 2. Enter Edit Mode, select faces in the 3D Viewport and open **UV > foil**.
 3. Run an operation. The other faces keep their UVs and you stay in Edit Mode.
-4. Press **F9** to adjust the result. Turn off **Selection only** to include the whole active mesh.
+4. Press **F9** to adjust the result. Turn off **Selected mesh faces only** to include the whole active mesh.
+
+When **Sync UV selection** is off, foil uses the faces selected in the 3D Viewport.
 
 The first unwrap needs the whole mesh. When working on a selection, leave enough room in the tile for the new islands and their margins. If they cannot fit, foil stops before writing the map.
 

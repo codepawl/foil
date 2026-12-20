@@ -37,7 +37,7 @@ class _FoilOperation(_MeshOperator):
         name="Map name", description="Leave blank to name the map after the operation", options={'SKIP_SAVE'},
     )
     selection_only: BoolProperty(
-        name="Selection only", description="Edit only selected mesh faces in Edit Mode",
+        name="Selected mesh faces only", description="Edit only selected mesh faces in Edit Mode",
         default=True, options={'SKIP_SAVE'},
     )
     respect_pins: BoolProperty(
@@ -53,6 +53,11 @@ class _FoilOperation(_MeshOperator):
         mesh = context.active_object.data
         if getattr(self, "shared_atlas", False):
             return context.window_manager.invoke_props_dialog(self, title="Pack selected meshes")
+        if (
+            context.mode == 'EDIT_MESH' and context.area and context.area.type == 'IMAGE_EDITOR'
+            and not context.scene.tool_settings.use_uv_select_sync
+        ):
+            return context.window_manager.invoke_props_dialog(self, title="Edit mesh face selection")
         if len(mesh.uv_layers) >= 8:
             return context.window_manager.invoke_props_dialog(self, title="All UV map slots are in use")
         if self.operation == "unwrap" and any(
@@ -83,6 +88,8 @@ class _FoilOperation(_MeshOperator):
             layout.prop(self, "map_name", placeholder=f"foil {self.operation}")
         if context.mode == 'EDIT_MESH':
             layout.prop(self, "selection_only")
+            if self.selection_only and not context.scene.tool_settings.use_uv_select_sync:
+                layout.label(text="Uses the 3D Viewport selection", icon='INFO')
         layout.prop(self, "respect_pins")
         layout.prop(self, "material_boundaries")
         if self.operation == "unwrap":
@@ -137,7 +144,7 @@ class UV_OT_foil_unwrap(_PackedOperation, bpy.types.Operator):
     preset: EnumProperty(
         name="Preset",
         items=[
-            ("balanced", "Balanced", "Use the original foil settings"),
+            ("balanced", "Balanced", "Join tiny islands when the packed UVs pass quality checks"),
             ("fewer-islands", "Fewer islands", "Join small islands where the surface allows it"),
             ("low-stretch", "Low stretch", "Limit stretch even if the mesh needs more cuts"),
             ("compact", "Compact", "Fit more of the UV map into the tile"),
@@ -321,6 +328,9 @@ class IMAGE_PT_foil(bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
+        if context.mode == 'EDIT_MESH' and not context.scene.tool_settings.use_uv_select_sync:
+            layout.label(text="Uses selected mesh faces", icon='INFO')
+            layout.prop(context.scene.tool_settings, "use_uv_select_sync", text="Sync UV selection")
         _actions(layout.column(align=True), panel=True)
         editor = context.space_data
         if not editor.overlay.show_overlays:

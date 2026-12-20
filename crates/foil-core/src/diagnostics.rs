@@ -181,7 +181,7 @@ fn cross(a: Uv, b: Uv) -> f64 {
     a[0] * b[1] - a[1] * b[0]
 }
 
-fn measure(
+pub(crate) fn measure(
     positions: [[f64; 3]; 3],
     uv: Triangle,
     island: usize,
@@ -245,7 +245,10 @@ fn measure(
         let major =
             0.5 * ((du_dx + dv_dy).hypot(du_dy - dv_dx) + (du_dx - dv_dy).hypot(du_dy + dv_dx));
         // The product of singular values is the absolute determinant.
-        metrics.stretch = (major * major / (area / y)).max(1.0);
+        let ratio = major * major / (area / y);
+        // Orthogonal equally scaled axes have ratio one. Avoid showing a
+        // nonzero heatmap value from rounding a rotated basis.
+        metrics.stretch = if ratio <= 1.0 + tolerance { 1.0 } else { ratio };
         metrics.density = resolution * area.sqrt() / surface.sqrt();
         if !metrics.stretch.is_finite() || !metrics.density.is_finite() {
             return Err("Rescale positions or UVs to keep stretch and density finite".into());

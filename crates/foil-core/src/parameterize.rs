@@ -1072,6 +1072,19 @@ fn segments_intersect_2d(a1: [f64; 2], a2: [f64; 2], b1: [f64; 2], b2: [f64; 2])
         && ((d3 > eps && d4 < -eps) || (d3 < -eps && d4 > eps))
 }
 
+/// Evaluate a supplied chart at unit texel density for a possible join.
+/// Existing charts store an unordered boundary set, so only the newly solved
+/// disk can be tested for boundary crossings.
+pub(crate) fn measure_for_join(chart: &ParameterizedChart) -> ParameterizedChart {
+    let mut disk = chart.disk.clone();
+    disk.boundary_loop.clear();
+    let frames = build_tri_frames(&disk.local_positions, &disk.local_faces);
+    let area = frames.iter().map(|frame| frame.area_3d).sum();
+    let origin = chart.uvs[0];
+    let points = chart.uvs.iter().map(|[x,y]| [x-origin[0],y-origin[1]]).collect();
+    finalize_chart_metrics(&disk, points, &frames, area)
+}
+
 fn finalize_chart_metrics(
     disk: &ChartDisk,
     mut uvs: Vec<[f64; 2]>,

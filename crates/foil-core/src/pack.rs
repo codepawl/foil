@@ -4,6 +4,9 @@ use crate::mesh::PreparedMesh;
 use crate::parameterize::ParameterizedChart;
 use crate::{UnwrapConfig, UvOutput};
 
+mod tiles;
+pub(crate) use tiles::place_tiles;
+
 const GRID_SIZE: usize = 1024;
 const WORDS_PER_ROW: usize = GRID_SIZE / 64; // 16 x u64 = 1024 bits per row
 const COARSE_GRID: usize = 64; // 16x16 cell coarse blocks (64 x 64 = 1024)
@@ -206,6 +209,8 @@ pub(crate) fn pack_artist_layout(
 
 #[derive(Default)]
 pub(crate) struct PackRules<'a> {
+    /// A cleanup proposal gets one trial at the old footprint before it can grow.
+    pub minimum_coverage: Option<f64>,
     pub lock_rotation: bool,
     /// Consecutive charts are reflected copies, as produced by symmetric_charts.
     pub paired: bool,
@@ -221,6 +226,7 @@ enum PlacementGoal {
 }
 
 struct Search {
+    defer_unplaced: bool,
     lock_rotation: bool,
     paired: bool,
     reserved: Option<RasterMask>,
@@ -290,6 +296,7 @@ pub(crate) fn pack_constrained(
     let mut rotated_scratch = Vec::new();
     let mut dilation_scratch = Vec::new();
     let search = Search {
+        defer_unplaced: false,
         lock_rotation: rules.lock_rotation,
         paired: rules.paired,
         reserved: reserved_mask(rules.reserved, half_margin, &mut dilation_scratch)?,
@@ -323,7 +330,20 @@ pub(crate) fn pack_constrained(
     let mut best_scale = 0.02 * theoretical_max_scale;
     let mut best_placements: Vec<PlacedChart> = Vec::new();
 
-    if let Some(placements) = try_scale(&order, initial_probe, PlacementGoal::Square) {
+    if let Some(coverage) = rules.minimum_coverage {
+        let required = (coverage / total_area_2d).sqrt();
+        for factor in [1.0, 1.01, 1.025, 1.05] {
+            let scale = required * factor;
+            let Some(placements) = try_scale(&order, scale, PlacementGoal::Square) else {
+                break;
+            };
+            best_scale = scale;
+            best_placements = placements;
+        }
+        if best_placements.is_empty() {
+            return Err("Cleanup would require a smaller layout".into());
+        }
+    } else if let Some(placements) = try_scale(&order, initial_probe, PlacementGoal::Square) {
         best_scale = initial_probe;
         best_placements = placements;
     } else {
@@ -342,7 +362,7 @@ pub(crate) fn pack_constrained(
         }
     }
 
-    let binary_steps = if fast_mode { 5 } else { 7 };
+    let binary_steps = if rules.minimum_coverage.is_some() { 0 } else if fast_mode { 5 } else { 7 };
     for _step in 0..binary_steps {
         let mid = 0.5 * (low + high);
         if let Some(placements) = try_scale(&order, mid, PlacementGoal::Square) {
@@ -381,7 +401,7 @@ pub(crate) fn pack_constrained(
     // that leave a smaller bounding rectangle, then try the first open row
     // when the square search left fragmented space. Keep the original layout
     // unless every pair fits at a larger common scale.
-    if rules.paired && !fast_mode && !best_placements.is_empty() {
+    if rules.paired && rules.minimum_coverage.is_none() && !fast_mode && !best_placements.is_empty() {
         let mut goal = PlacementGoal::Area;
         for factor in [1.015, 1.025, 1.045, 1.075, 1.12] {
             let scale = original_scale * factor;
@@ -647,7 +667,12 @@ fn try_pack_at_scale(
             }
         }
 
-        let Placement { gx, gy, rotation, min_x, min_y, max_x, separation, mask, .. } = best_choice?;
+        let Some(Placement { gx, gy, rotation, min_x, min_y, max_x, separation, mask, .. }) = best_choice else {
+            if search.defer_unplaced {
+                continue;
+            }
+            return None;
+        };
         let bucket = size_bucket(mask.width_cells.max(mask.height_cells));
         board.stamp(&mask, gx, gy);
         if bucket < board.size_cursors.len() {
@@ -899,14 +924,21 @@ fn reserved_mask(
     if triangles.iter().flatten().flatten().any(|value| !value.is_finite() || value.abs() > 1e140) {
         return Err("Pass finite reserved UVs within the supported coordinate range".into());
     }
-    // Keep atlas coordinates fixed by canceling the mask's padding offset.
+    // Rasterize the halo outside the tile too. Fixed triangles in an adjacent
+    // UDIM can come closer to the border than a movable island can.
     // Ignore blank UV triangles on layers with partially initialized faces.
     let occupied = triangles.iter().copied().filter(|[a, b, c]| {
         (b[0] - a[0]) * (c[1] - a[1]) != (c[0] - a[0]) * (b[1] - a[1])
     });
-    let origin = half_margin as f64 / GRID_SIZE as f64;
-    let size = GRID_SIZE - 2 * half_margin;
-    let mask = rasterize_island_bitset(occupied, origin, origin, size, size, half_margin, scratch);
+    let padded = rasterize_island_bitset(occupied, 0.0, 0.0, GRID_SIZE, GRID_SIZE, half_margin, scratch);
+    let mut words = Vec::with_capacity(GRID_SIZE * WORDS_PER_ROW);
+    for row in half_margin..GRID_SIZE + half_margin {
+        for col in 0..WORDS_PER_ROW {
+            let i = row * padded.word_stride + col;
+            words.push((padded.words[i] >> half_margin) | (padded.words[i+1] << (64-half_margin)));
+        }
+    }
+    let mask = index_mask(words, GRID_SIZE, GRID_SIZE);
     Ok((!mask.non_zero_words.is_empty()).then_some(mask))
 }
 
@@ -1016,6 +1048,11 @@ fn rasterize_island_bitset(
         }
     }
 
+    index_mask(words, width_cells, height_cells)
+}
+
+fn index_mask(words: Vec<u64>, width_cells: usize, height_cells: usize) -> RasterMask {
+    let word_stride = width_cells.div_ceil(64);
     let mut row_counts = Vec::with_capacity(height_cells);
     let mut probe_x = 0usize;
     let mut probe_y = 0usize;
