@@ -1,99 +1,59 @@
 const HEADER_BYTES = 20;
 
+function indexArray(values, name) {
+  if (values instanceof Uint32Array) return values;
+  for (const value of values) {
+    if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) {
+      throw new RangeError(`${name} must contain unsigned 32-bit integers`);
+    }
+  }
+  return new Uint32Array(values);
+}
+
+function geometryArrays(positions, faces) {
+  const coordinates = positions instanceof Float32Array ? positions : new Float32Array(positions);
+  const indices = indexArray(faces, "faces");
+  if (coordinates.length === 0 || coordinates.length % 3 !== 0) {
+    throw new Error("positions length must be a positive multiple of 3");
+  }
+  if (indices.length === 0 || indices.length % 3 !== 0) {
+    throw new Error("faces length must be a positive multiple of 3");
+  }
+  return [coordinates, indices];
+}
+
+function checkPacking(marginPx, resolution) {
+  if (!Number.isInteger(marginPx) || marginPx < 0 || marginPx > 0xffffffff) {
+    throw new RangeError("Pass a nonnegative 32-bit integer for marginPx");
+  }
+  if (!Number.isInteger(resolution) || resolution < 1 || resolution > 0xffffffff) {
+    throw new RangeError("Pass a positive 32-bit integer for resolution");
+  }
+}
+
 function bindFoilInstance(instance) {
   const exports = instance.exports;
   const textDecoder = new TextDecoder("utf-8");
 
-  function unwrapAndPack({
-    positions,
-    faces,
-    forcedSeams = null,
-    faceGroups = null,
-    marginPx = 4,
-    resolution = 1024,
-    sdLimit = 4.2,
-    raysPerEdge = 0,
-    fast = false,
-  }) {
-    const positionArray =
-      positions instanceof Float32Array ? positions : new Float32Array(positions);
-    const faceArray = faces instanceof Uint32Array ? faces : new Uint32Array(faces);
-
-    if (positionArray.length % 3 !== 0) {
-      throw new Error("positions length must be a multiple of 3");
-    }
-    if (faceArray.length % 3 !== 0) {
-      throw new Error("faces length must be a multiple of 3");
-    }
-
-    let forcedSeamArray = null;
-    if (forcedSeams && forcedSeams.length > 0) {
-      forcedSeamArray =
-        forcedSeams instanceof Uint32Array ? forcedSeams : new Uint32Array(forcedSeams);
-      if (forcedSeamArray.length % 2 !== 0) {
-        throw new Error("forcedSeams length must be a multiple of 2");
-      }
-    }
-
-    const vertexCount = positionArray.length / 3;
-    const faceCount = faceArray.length / 3;
-    let faceGroupArray = null;
-    if (faceGroups && faceGroups.length === faceCount) {
-      faceGroupArray =
-        faceGroups instanceof Uint32Array ? faceGroups : new Uint32Array(faceGroups);
-    }
-
-    const forcedSeamCount = forcedSeamArray ? forcedSeamArray.length / 2 : 0;
-    const faceGroupCount = faceGroupArray ? faceGroupArray.length : 0;
-    const positionsByteLen = positionArray.byteLength;
-    const facesByteLen = faceArray.byteLength;
-    const seamsByteLen = forcedSeamArray ? forcedSeamArray.byteLength : 0;
-    const groupsByteLen = faceGroupArray ? faceGroupArray.byteLength : 0;
-
-    const positionsPointer = exports.alloc_bytes(positionsByteLen);
-    const facesPointer = exports.alloc_bytes(facesByteLen);
-    const seamsPointer = seamsByteLen > 0 ? exports.alloc_bytes(seamsByteLen) : 0;
-    const groupsPointer = groupsByteLen > 0 ? exports.alloc_bytes(groupsByteLen) : 0;
+  function invoke(operation) {
+    const inputs = [];
     let outputPointer = 0;
     let totalByteLen = 0;
 
+    function copyInput(array) {
+      if (!array?.byteLength) return 0;
+      const pointer = exports.alloc_bytes(array.byteLength) >>> 0;
+      if (!pointer) throw new Error("foil-wasm could not allocate the input buffer");
+      inputs.push([pointer, array.byteLength]);
+      new Uint8Array(exports.memory.buffer, pointer, array.byteLength).set(
+        new Uint8Array(array.buffer, array.byteOffset, array.byteLength),
+      );
+      return pointer;
+    }
+
     try {
-      new Uint8Array(exports.memory.buffer, positionsPointer, positionsByteLen).set(
-        new Uint8Array(positionArray.buffer, positionArray.byteOffset, positionsByteLen),
-      );
-      new Uint8Array(exports.memory.buffer, facesPointer, facesByteLen).set(
-        new Uint8Array(faceArray.buffer, faceArray.byteOffset, facesByteLen),
-      );
-      if (seamsPointer !== 0 && forcedSeamArray) {
-        new Uint8Array(exports.memory.buffer, seamsPointer, seamsByteLen).set(
-          new Uint8Array(forcedSeamArray.buffer, forcedSeamArray.byteOffset, seamsByteLen),
-        );
-      }
-      if (groupsPointer !== 0 && faceGroupArray) {
-        new Uint8Array(exports.memory.buffer, groupsPointer, groupsByteLen).set(
-          new Uint8Array(faceGroupArray.buffer, faceGroupArray.byteOffset, groupsByteLen),
-        );
-      }
-
-      outputPointer = exports.unwrap_pack_v2_f32(
-        positionsPointer,
-        vertexCount,
-        facesPointer,
-        faceCount,
-        seamsPointer,
-        forcedSeamCount,
-        groupsPointer,
-        faceGroupCount,
-        marginPx >>> 0,
-        resolution >>> 0,
-        sdLimit,
-        raysPerEdge >>> 0,
-        fast ? 1 : 0,
-      );
-      if (outputPointer === 0) {
-        throw new Error("foil-wasm returned a null output pointer");
-      }
-
+      outputPointer = operation(copyInput) >>> 0;
+      if (!outputPointer) throw new Error("foil-wasm returned a null output pointer");
       const headerView = new DataView(exports.memory.buffer, outputPointer, HEADER_BYTES);
       totalByteLen = headerView.getUint32(0, true);
       const status = headerView.getUint32(4, true);
@@ -127,13 +87,8 @@ function bindFoilInstance(instance) {
 
       return { uvs, faceUvs, stats };
     } finally {
-      exports.free_bytes(positionsPointer, positionsByteLen);
-      exports.free_bytes(facesPointer, facesByteLen);
-      if (seamsPointer !== 0) {
-        exports.free_bytes(seamsPointer, seamsByteLen);
-      }
-      if (groupsPointer !== 0) {
-        exports.free_bytes(groupsPointer, groupsByteLen);
+      for (const [pointer, length] of inputs) {
+        exports.free_bytes(pointer, length);
       }
       if (outputPointer !== 0 && totalByteLen > 0) {
         exports.free_bytes(outputPointer, totalByteLen);
@@ -141,7 +96,84 @@ function bindFoilInstance(instance) {
     }
   }
 
-  return { unwrapAndPack };
+  function unwrapAndPack({
+    positions,
+    faces,
+    forcedSeams = null,
+    faceGroups = null,
+    marginPx = 4,
+    resolution = 1024,
+    sdLimit = 4.2,
+    raysPerEdge = 0,
+    fast = false,
+  }) {
+    const [coordinates, indices] = geometryArrays(positions, faces);
+    checkPacking(marginPx, resolution);
+    if (!Number.isInteger(raysPerEdge) || raysPerEdge < 0 || raysPerEdge > 65535) {
+      throw new RangeError("Pass an integer from 0 to 65535 for raysPerEdge");
+    }
+    if (!Number.isFinite(sdLimit) || sdLimit <= 1) {
+      throw new RangeError("Pass a finite sdLimit greater than 1");
+    }
+    const seams = forcedSeams?.length ? indexArray(forcedSeams, "forcedSeams") : null;
+    const groups = faceGroups?.length ? indexArray(faceGroups, "faceGroups") : null;
+    if (seams && seams.length % 2 !== 0) {
+      throw new Error("forcedSeams length must be a multiple of 2");
+    }
+    if (groups && groups.length !== indices.length / 3) {
+      throw new Error("Pass one faceGroups entry per triangle");
+    }
+    return invoke((copyInput) =>
+      exports.unwrap_pack_v2_f32(
+        copyInput(coordinates),
+        coordinates.length / 3,
+        copyInput(indices),
+        indices.length / 3,
+        copyInput(seams),
+        seams ? seams.length / 2 : 0,
+        copyInput(groups),
+        groups?.length ?? 0,
+        marginPx >>> 0,
+        resolution >>> 0,
+        sdLimit,
+        raysPerEdge >>> 0,
+        fast ? 1 : 0,
+      ),
+    );
+  }
+
+  function existingUvs(operation, { positions, faces, cornerUvs, marginPx = 4, resolution = 1024 }) {
+    const [coordinates, indices] = geometryArrays(positions, faces);
+    if (cornerUvs?.length !== 2 * indices.length) {
+      throw new Error("Pass one cornerUvs pair per triangle corner in face order");
+    }
+    const pairs = cornerUvs instanceof Float32Array ? cornerUvs : new Float32Array(cornerUvs);
+    if (!pairs.every(Number.isFinite)) {
+      throw new Error("Pass finite coordinates in cornerUvs");
+    }
+    checkPacking(marginPx, resolution);
+    if (!operation) {
+      throw new Error("Load a foil WASM build with support for existing UVs");
+    }
+    return invoke((copyInput) =>
+      operation(
+        copyInput(coordinates),
+        coordinates.length / 3,
+        copyInput(indices),
+        indices.length / 3,
+        copyInput(pairs),
+        indices.length,
+        marginPx,
+        resolution,
+      ),
+    );
+  }
+
+  return {
+    unwrapAndPack,
+    packUvs: (input) => existingUvs(exports.pack_uvs_f32, input),
+    optimizeUvs: (input) => existingUvs(exports.optimize_uvs_f32, input),
+  };
 }
 
 /**

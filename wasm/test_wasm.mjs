@@ -211,3 +211,61 @@ test("foil-wasm handles 50,000-triangle torus in fast mode with 0 flips", async 
     `[WASM 50k fast] tris=50000, charts=${result.stats.chart_count}, uvs=${result.uvs.length / 2}, flipped=0, time=${elapsedMs.toFixed(1)}ms`,
   );
 });
+
+test("packUvs moves two existing islands into the atlas without joining their seam", async () => {
+  const { packUvs } = await loadFoilWasm(await readFile(WASM_PATH));
+  const positions = new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]);
+  const faces = new Uint32Array([0, 1, 2, 0, 2, 3]);
+  const cornerUvs = new Float32Array([2, 0, 3, 0, 3, 1, 4, 0, 5, 1, 4, 1]);
+  const original = cornerUvs.slice();
+  const result = packUvs({ positions, faces, cornerUvs, marginPx: 8, resolution: 512 });
+
+  assert.deepEqual(cornerUvs, original);
+  assertValidUvResult(positions, faces, result, "packed square");
+  assert.equal(result.stats.chart_count, 2);
+  assert.notEqual(result.faceUvs[0], result.faceUvs[3]);
+  assert.notEqual(result.faceUvs[2], result.faceUvs[4]);
+});
+
+test("optimizeUvs moves the interior toward the center and preserves the UV tile", async () => {
+  const { optimizeUvs } = loadFoilWasmSync(await readFile(WASM_PATH));
+  const positions = [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0.5, 0.5, 0];
+  const faces = [0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4];
+  const points = [[2, 0], [3, 0], [3, 1], [2, 1], [2.65, 0.4]];
+  const cornerUvs = Float32Array.from(faces.flatMap((vertex) => points[vertex]));
+  const result = optimizeUvs({ positions, faces, cornerUvs });
+
+  assert.equal(result.stats.chart_count, 1);
+  assert.equal(result.faceUvs.length, faces.length);
+  for (const [corner, vertex] of faces.entries()) {
+    const offset = result.faceUvs[corner] * 2;
+    const uv = result.uvs.subarray(offset, offset + 2);
+    if (vertex === 4) {
+      assert.ok(Math.hypot(uv[0] - 2.5, uv[1] - 0.5) < 0.01);
+    } else {
+      assert.deepEqual(Array.from(uv), points[vertex]);
+    }
+  }
+});
+
+test("packUvs and optimizeUvs reject malformed buffers and recover after Rust errors", async () => {
+  const { packUvs, optimizeUvs, unwrapAndPack } = loadFoilWasmSync(await readFile(WASM_PATH));
+  const mesh = {
+    positions: [0, 0, 0, 1, 0, 0, 0, 1, 0],
+    faces: [0, 1, 2],
+    cornerUvs: [0, 0, 1, 0, 0, 1],
+  };
+  assert.throws(() => unwrapAndPack({ ...mesh, raysPerEdge: -1 }), /raysPerEdge/);
+  assert.throws(() => unwrapAndPack({ ...mesh, sdLimit: NaN }), /sdLimit/);
+  assert.throws(() => unwrapAndPack({ ...mesh, faceGroups: [1, 2] }), /faceGroups/);
+  for (const operation of [packUvs, optimizeUvs]) {
+    assert.throws(() => operation({ ...mesh, cornerUvs: [0, 0] }), /cornerUvs/);
+    assert.throws(() => operation({ ...mesh, cornerUvs: [0, 0, 1, 0, NaN, 1] }), /finite/);
+    assert.throws(() => operation({ ...mesh, faces: [0, 1, 1.5] }), /integer/);
+    assert.throws(() => operation({ ...mesh, faces: [0, 1, 3] }), /outside/);
+    assert.throws(() => operation({ ...mesh, resolution: 0 }), /resolution/);
+    assert.throws(() => operation({ ...mesh, marginPx: -1 }), /marginPx/);
+    assert.throws(() => operation({ ...mesh, cornerUvs: [0, 0, 0, 0, 0, 0] }), /area/);
+    assertValidUvResult(mesh.positions, mesh.faces, operation(mesh), "valid triangle");
+  }
+});
