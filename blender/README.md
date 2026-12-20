@@ -6,9 +6,9 @@ By default, foil creates a new UV map on the active mesh and selects it in the e
 
 | Platform | Download |
 | --- | --- |
-| Windows x64 | [foil for Windows](https://github.com/codepawl/foil/releases/download/v0.1.0/foil-0.1.0-windows-x64.zip) |
-| macOS on Apple silicon | [foil for macOS](https://github.com/codepawl/foil/releases/download/v0.1.0/foil-0.1.0-macos-arm64.zip) |
-| Linux x64 | [foil for Linux](https://github.com/codepawl/foil/releases/download/v0.1.0/foil-0.1.0-linux-x64.zip) |
+| Windows x64 | [foil for Windows](https://github.com/codepawl/foil/releases/download/v0.2.0/foil-0.2.0-windows-x64.zip) |
+| macOS on Apple silicon | [foil for macOS](https://github.com/codepawl/foil/releases/download/v0.2.0/foil-0.2.0-macos-arm64.zip) |
+| Linux x64 | [foil for Linux](https://github.com/codepawl/foil/releases/download/v0.2.0/foil-0.2.0-linux-x64.zip) |
 
 1. Download your platform ZIP from the table. Keep the file zipped.
 2. Open **Edit > Preferences > Get Extensions** in Blender 4.2 or later.
@@ -30,7 +30,7 @@ You can also add the CodePawl repository to Blender. Choose one installation met
 1. Select one editable mesh in Object Mode. Make shared mesh data single user first.
 2. For packing or optimization, select a source map under **Object Data Properties > UV Maps**.
 3. In the 3D Viewport, open **Object > foil** or press **F3** and search for `foil`.
-4. Choose an operation. The 0.1.0 ZIP adds a map named `foil` or `foil.001` under **UV Maps**.
+4. Choose an operation. By default the result appears under **UV Maps** with a name such as `foil unwrap`.
 
 | Operation | Result |
 | --- | --- |
@@ -40,9 +40,9 @@ You can also add the CodePawl repository to Blender. Choose one installation met
 
 Use **F9** after unwrapping or packing to set the margin and texture size. **Ctrl Z** undoes the operation.
 
-## Edit UVs in a local build
+## Edit UVs
 
-The options in this section require a [local build](#build-and-check-a-local-zip). The 0.1.0 ZIP only has margin and texture size.
+These tools are available in version `0.2.0` and later.
 
 In the UV Editor, press **N** and open **foil**. The 3D Viewport also keeps the **Object > foil** and **UV > foil** menus.
 
@@ -61,7 +61,7 @@ The check covers the active map. It leaves UVs and materials intact.
 
 1. Select meshes with an active UV map on each.
 2. Choose **Pack selected meshes** to give them one atlas.
-3. Set **First UDIM** and **Tile count** for consecutive tiles, such as `1010` and `1011`.
+3. Set **First UDIM** to `1010` and **Tile count** to `2` for tiles `1010` and `1011`.
 4. Set **Density (px/m)** to a target or leave it at `0` to fit automatically.
 5. Confirm the settings. Each mesh gets its own map with coordinates in the same atlas.
 

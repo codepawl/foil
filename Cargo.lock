@@ -257,7 +257,7 @@ checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 
 [[package]]
 name = "foil-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "foil-core",
  "serde_json",
@@ -265,7 +265,7 @@ dependencies = [
 
 [[package]]
 name = "foil-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "codspeed-criterion-compat",
  "rayon",
@@ -274,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "foil-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "foil-core",
  "serde_json",
