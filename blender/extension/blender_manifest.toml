@@ -13,5 +13,6 @@ copyright = [
     "2026 CodePawl",
     "2019 The Crossbeam Project Developers",
     "2010 The Rust Project Developers",
+    "2015 Andrew Gallant",
     "2023-2026 PyO3 Project and Contributors",
 ]

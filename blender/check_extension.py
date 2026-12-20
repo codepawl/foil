@@ -18,6 +18,7 @@ def install():
         filepath=archive, repo=repository.module, enable_on_install=True
     ) == {'FINISHED'}
     assert hasattr(bpy.types, "VIEW3D_MT_foil")
+    assert bpy.types.IMAGE_PT_foil.bl_category == "foil"
 
 
 def active_mesh(positions, faces):
@@ -269,6 +270,152 @@ def check_edit_first_map():
     assert len(set(coordinates(mesh.uv_layers.active))) == 4
 
 
+def add_map(mesh, points):
+    layer = mesh.uv_layers.new(name="Artist", do_init=False)
+    for corner, point in zip(layer.uv, points, strict=True):
+        corner.vector = point
+    return coordinates(layer)
+
+
+def check_diagnostics():
+    mesh = active_mesh([*SQUARE, (2, 0, 0), (3, 0, 0), (2, 1, 0)], [(0, 1, 2, 3), (4, 5, 6)])
+    expect_error(bpy.ops.uv.foil_diagnose, "unwrap")
+    source = add_map(mesh, [(0, 0), (0.4, 0), (0.4, 0.4), (0, 0.4), (0, 0), (0, 0.1), (0.4, 0)])
+    mesh.uv_layers.active.data[1].pin_uv = True
+    assert bpy.ops.uv.foil_diagnose() == {'FINISHED'}
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_all(action='SELECT')
+    edit = bmesh.from_edit_mesh(mesh)
+    for issue, expected in (
+        ("FLIPPED", [False, True]), ("REPORT", [False, True]),
+        ("OVERLAP", [True, True]), ("STRETCH", [False, True]),
+        ("TINY", [False, False]), ("ALL", [True, True]),
+    ):
+        assert bpy.ops.uv.foil_diagnose(issue=issue) == {'FINISHED'}
+        assert [face.select for face in edit.faces] == expected, issue
+    bpy.ops.object.mode_set(mode='OBJECT')
+    assert len(mesh.uv_layers) == 1 and not mesh.color_attributes
+    assert coordinates(mesh.uv_layers.active) == source and mesh.uv_layers.active.data[1].pin_uv
+
+
+def check_seam_weights():
+    mesh = active_mesh(SQUARE, [(0, 1, 2), (0, 2, 3)])
+    groups = bpy.context.active_object.vertex_groups
+    assert bpy.ops.uv.foil_seam_group(group="protected_edges") == {'FINISHED'}
+    assert groups.active.name == "foil protect"
+    groups.active.add([0, 2], 0.5, 'REPLACE')
+    assert bpy.ops.uv.foil_unwrap() == {'FINISHED'}
+    source = coordinates(mesh.uv_layers.active)
+    assert source[0] == source[3] and source[2] == source[4]
+    assert bpy.ops.uv.foil_seam_group(group="preferred_edges") == {'FINISHED'}
+    assert groups.active.name == "foil prefer"
+    groups.active.add([0, 2], 1, 'REPLACE')
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_all(action='SELECT')
+    expect_error(bpy.ops.uv.foil_unwrap, "protected")
+    assert bpy.ops.uv.foil_unwrap(use_paint=False) == {'FINISHED'}
+    bpy.ops.object.mode_set(mode='OBJECT')
+    assert len(mesh.uv_layers) == 2 and coordinates(mesh.uv_layers[0]) == source
+    assert not any(edge.use_seam for edge in mesh.edges)
+    groups["foil protect"].remove([0, 2])
+    assert bpy.ops.uv.foil_unwrap() == {'FINISHED'}
+
+
+def check_clean_and_straighten():
+    mesh = active_mesh(SQUARE, [(0, 1, 2), (0, 2, 3)])
+    original = add_map(mesh, [(0, 0), (0.4, 0), (0.4, 0.4), (0.5, 0), (0.9, 0.4), (0.5, 0.4)])
+    assert bpy.ops.uv.foil_cleanup(max_faces=2) == {'FINISHED'}
+    clean = coordinates(mesh.uv_layers.active)
+    assert clean[0] == clean[3] and clean[2] == clean[4]
+    assert coordinates(mesh.uv_layers[0]) == original
+    mesh = active_mesh(
+        [(0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 1, 0), (1, 1, 0), (2, 1, 0)],
+        [(0, 1, 4, 3), (1, 2, 5, 4)],
+    )
+    original = add_map(mesh, [(0, 0), (1, 0), (1.2, 1), (0.2, 1), (1, 0), (2, 0), (2.2, 1), (1.2, 1)])
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.select_all(action='SELECT')
+    assert bpy.ops.uv.foil_straighten() == {'FINISHED'}
+    assert bpy.context.mode == 'EDIT_MESH'
+    bpy.ops.object.mode_set(mode='OBJECT')
+    assert coordinates(mesh.uv_layers[0]) == original
+    points = coordinates(mesh.uv_layers.active)
+    assert points[1] == points[4] and points[2] == points[7]
+    for start in (0, 4):
+        a, b, _, d = points[start:start + 4]
+        assert abs(sum((b[i] - a[i]) * (d[i] - a[i]) for i in range(2))) < 1e-6
+
+
+def check_atlas_rollback(meshes, originals):
+    from unittest.mock import patch
+
+    adapter = sys.modules[bpy.types.UV_OT_foil_pack.__module__ + ".mesh"]
+    write = adapter._write_layer
+    for output in ("NEW", "ACTIVE"):
+        writes = []
+
+        def fail_second(mesh, *args):
+            writes.append(mesh)
+            if len(writes) == 2:
+                raise RuntimeError("Simulated second write failure")
+            return write(mesh, *args)
+
+        with patch.object(adapter, "_write_layer", fail_second):
+            expect_error(lambda: bpy.ops.uv.foil_pack(shared_atlas=True, output=output), "second write")
+        assert len(writes) >= 2
+        for mesh, original in zip(meshes, originals, strict=True):
+            assert len(mesh.uv_layers) == 1 and mesh.uv_layers.active.name == "Artist"
+            assert coordinates(mesh.uv_layers.active) == original and mesh.uv_layers.active.active_render
+
+
+def check_shared_atlas():
+    meshes = []
+    objects = []
+    originals = []
+    for size in (2, 1):
+        mesh = active_mesh(SQUARE, [(0, 1, 2, 3)])
+        mesh_object = bpy.context.active_object
+        mesh_object.scale = (size, size, size)
+        objects.append(mesh_object)
+        meshes.append(mesh)
+        originals.append(add_map(mesh, [point[:2] for point in SQUARE]))
+    objects[0].select_set(True)
+    bpy.context.view_layer.update()
+    check_atlas_rollback(meshes, originals)
+    units = bpy.context.scene.unit_settings
+    old_scale = units.scale_length
+    try:
+        units.scale_length = 0.5
+        expect_error(lambda: bpy.ops.uv.foil_pack(shared_atlas=True, tile_start=1999, tile_count=2), "UDIM")
+        assert all(len(mesh.uv_layers) == 1 for mesh in meshes)
+        assert bpy.ops.uv.foil_pack(
+            shared_atlas=True, density=768, tile_start=1010, tile_count=2, resolution=1024, lock_rotation=True,
+        ) == {'FINISHED'}
+        occupied = set()
+        for mesh, original, span in zip(meshes, originals, [0.75, 0.375], strict=True):
+            assert coordinates(mesh.uv_layers[0]) == original and mesh.uv_layers[0].active_render
+            points = coordinates(mesh.uv_layers.active)
+            tiles = {(int(u), int(v)) for u, v in points}
+            assert len(tiles) == 1
+            occupied.update(tiles)
+            assert abs(max(u for u, _ in points) - min(u for u, _ in points) - span) < 1e-5
+        assert occupied == {(9, 0), (0, 1)}
+        bpy.ops.object.mode_set(mode='EDIT')
+        bpy.ops.mesh.select_all(action='SELECT')
+        assert bpy.ops.uv.foil_pack(shared_atlas=True, output="ACTIVE", lock_rotation=True) == {'FINISHED'}
+        assert bpy.context.mode == 'EDIT_MESH'
+        bpy.ops.object.mode_set(mode='OBJECT')
+        boxes = []
+        for mesh in meshes:
+            assert len(mesh.uv_layers) == 2
+            points = coordinates(mesh.uv_layers.active)
+            assert all(0 <= axis <= 1 for point in points for axis in point)
+            boxes.append([(min(axis), max(axis)) for axis in zip(*points)])
+        assert any(a[1] < b[0] or b[1] < a[0] for a, b in zip(*boxes))
+    finally:
+        units.scale_length = old_scale
+
+
 install()
 check_unwrap()
 check_optimize()
@@ -280,4 +427,8 @@ check_pins_and_rotation()
 check_full_maps()
 check_edit_selection()
 check_edit_first_map()
+check_diagnostics()
+check_seam_weights()
+check_clean_and_straighten()
+check_shared_atlas()
 print("foil Blender extension checks passed")

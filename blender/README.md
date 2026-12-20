@@ -44,6 +44,49 @@ Use **F9** after unwrapping or packing to set the margin and texture size. **Ctr
 
 The options in this section require a [local build](#build-and-check-a-local-zip). The 0.1.0 ZIP only has margin and texture size.
 
+In the UV Editor, press **N** and open **foil**. The 3D Viewport also keeps the **Object > foil** and **UV > foil** menus.
+
+### Find problem faces
+
+1. Open **Check UVs** and set the texture size and margin.
+2. In Edit Mode, choose a problem under **Select faces** or keep **Report only**.
+3. Confirm the check. Blender reports the island count, density, flagged faces and pairs of overlapping or closely spaced triangles.
+4. Turn on **Stretch heatmap** to see Blender's angle or area overlay.
+
+The check covers the active map. It leaves UVs and materials intact.
+**Flipped** includes intentional mirrors. **Tiny islands** uses area in square pixels.
+**High stretch** compares the largest and smallest scales on each triangle. A ratio of `1` means uniform scale.
+
+### Pack several meshes or tiles
+
+1. Select meshes with an active UV map on each.
+2. Choose **Pack selected meshes** to give them one atlas.
+3. Set **First UDIM** and **Tile count** for consecutive tiles, such as `1010` and `1011`.
+4. Set **Density (px/m)** to a target or leave it at `0` to fit automatically.
+5. Confirm the settings. Each mesh gets its own map with coordinates in the same atlas.
+
+Density uses world scale and the scene's unit scale. Fixed islands keep their coordinates.
+If a target needs more room, add tiles or reduce the density. The maps stay intact when packing fails.
+For a single mesh, use **Pack islands** and press **F9** for the same controls.
+
+### Clean up or straighten islands
+
+**Unwrap** checks whether it can safely join small islands. To run that step on an existing map, choose **Clean up islands**.
+**Max triangles** sets the size limit for small islands.
+
+1. In Edit Mode, select an open strip of quads with cuts on both sides.
+2. Choose **Straighten quad strips**. The sides become parallel and the ends line up at right angles.
+
+### Paint where foil can cut
+
+1. Under **Seam weights**, choose **Prefer cuts** or **Protect edges**. This activates the `foil prefer` or `foil protect` vertex group.
+2. In the 3D Viewport, enter Weight Paint mode.
+3. Paint both ends of an edge with a weight of at least `0.5`.
+4. Return to Object Mode and run **Unwrap** with **Symmetry** off.
+
+Preferred edges guide the cuts. Protected edges must stay connected.
+Clear conflicting seams or weights before unwrapping. Turn off **Use seam weights** to ignore the groups.
+
 ### Work on selected faces
 
 1. Choose the source UV map under **Object Data Properties > UV Maps**.
@@ -99,7 +142,11 @@ Select the new map and connect the **UV** output to the **Vector** input of the 
 
 ## Mesh requirements
 
-The extension works on the base mesh in object space. Apply any modifiers or scale that you want to include first. It uses Blender's triangulation without changing your polygons. If a polygon corner needs two UVs, the operator stops before adding a map. Triangulate the reported face and try again.
+The extension uses the base mesh. Apply any modifiers you want to include first.
+Unwrap uses local coordinates. Density and diagnostics include the object's world scale.
+
+Blender triangulates the mesh for foil without changing your polygons.
+If a polygon corner needs two UVs, the operator stops before adding a map. Triangulate the reported face and try again.
 
 ## Build and check a local ZIP
 
@@ -109,7 +156,7 @@ Use Rust with Cargo and Python 3.11 or newer. Build on the target platform with 
 2. Look for the ZIP under `blender/target/`. Its name includes the version and platform.
 3. Run `uv run --no-project python blender/smoke.py --blender /path/to/blender`.
 
-The check validates the ZIP and installs it into a temporary Blender profile. It exercises all three operations and checks that invalid inputs leave existing maps intact. Blender prints the expected errors for missing or degenerate UVs. The last check prints `foil Blender extension checks passed`.
+The check validates the ZIP and installs it into a temporary Blender profile. It runs the operators and checks that failed writes leave existing maps intact. Blender prints the expected errors for invalid inputs. The last check prints `foil Blender extension checks passed`.
 
 ## Source and licenses
 
