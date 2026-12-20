@@ -1,6 +1,6 @@
 # foil for Blender
 
-Each operation creates and selects a new UV map on the active mesh. Your existing maps keep their coordinates. Blender keeps the original render map active, so switching the editor to the new map leaves your material alone.
+By default, foil creates a new UV map on the active mesh and selects it in the editor. Your original coordinates and render map stay in place.
 
 ## Install
 
@@ -30,7 +30,7 @@ You can also add the CodePawl repository to Blender. Choose one installation met
 1. Select one editable mesh in Object Mode. Make shared mesh data single user first.
 2. For packing or optimization, select a source map under **Object Data Properties > UV Maps**.
 3. In the 3D Viewport, open **Object > foil** or press **F3** and search for `foil`.
-4. Choose an operation. A new map named `foil` or `foil.001` appears under **UV Maps**.
+4. Choose an operation. The 0.1.0 ZIP adds a map named `foil` or `foil.001` under **UV Maps**.
 
 | Operation | Result |
 | --- | --- |
@@ -40,9 +40,32 @@ You can also add the CodePawl repository to Blender. Choose one installation met
 
 Use **F9** after unwrapping or packing to set the margin and texture size. **Ctrl Z** undoes the operation.
 
-### Choose how foil unwraps the mesh
+## Edit UVs in a local build
 
-These controls are available in a [local build](#build-and-check-a-local-zip). The 0.1.0 ZIP only has margin and texture size.
+The options in this section require a [local build](#build-and-check-a-local-zip). The 0.1.0 ZIP only has margin and texture size.
+
+### Work on selected faces
+
+1. Choose the source UV map under **Object Data Properties > UV Maps**.
+2. Enter Edit Mode, select faces in the 3D Viewport and open **UV > foil**.
+3. Run an operation. The other faces keep their UVs and you stay in Edit Mode.
+4. Press **F9** to adjust the result. Turn off **Selection only** to include the whole active mesh.
+
+The first unwrap needs the whole mesh. When working on a selection, leave enough room in the tile for the new islands and their margins. If they cannot fit, foil stops before writing the map.
+
+### Choose the output and constraints
+
+Press **F9** in either mode. **Output > New map** names the result after the operation, such as `foil pack`. Use **Map name** to choose your own name. Blender adds a suffix for duplicates.
+
+**Update active** writes directly to the source map. This changes the rendered texture placement if that map drives a material. When all eight map slots are in use, foil opens the settings before running. Choose **Update active** or cancel and free a slot.
+
+| Option | Effect |
+| --- | --- |
+| Respect pins | Enabled by default. Unwrap keeps each face with a pin in place. Pack keeps the whole pinned island in place. Optimize fixes pinned UV points. Pin flags carry over even if you turn this off. |
+| Material boundaries | Treat edges between different material slots as cuts. This leaves your marked seams unchanged. |
+| Lock rotation | Pack keeps the current island orientation. Unwrap keeps the orientation it computes before packing. |
+
+### Choose how foil unwraps the mesh
 
 1. Run **Unwrap with foil**.
 2. Press **F9** to open **Adjust Last Operation**.
@@ -58,7 +81,7 @@ These controls are available in a [local build](#build-and-check-a-local-zip). T
 **Front** tells foil where to avoid visible cuts. For a face that looks along local negative Y, choose **-Y**.
 **Auto** considers surface visibility without a preferred direction.
 
-**Symmetry** gives matching halves the same cuts and packs them separately.
+**Symmetry** gives matching halves the same cuts and packs corresponding islands side by side as mirrored pairs.
 For left and right halves along local X, choose **X**.
 The mirror plane runs through the center of the bounding box. Both halves need matching polygon outlines.
 If a polygon crosses the plane, split it along the plane or choose **Off**.
@@ -74,7 +97,7 @@ Select the new map and connect the **UV** output to the **Vector** input of the 
 
 ## Mesh requirements
 
-The extension processes the entire base mesh in object space. Apply any modifiers or scale that you want to include first. It uses Blender's triangulation without changing your polygons. If a polygon corner needs two UVs, the operator stops before adding a map. Triangulate the reported face and try again.
+The extension works on the base mesh in object space. Apply any modifiers or scale that you want to include first. It uses Blender's triangulation without changing your polygons. If a polygon corner needs two UVs, the operator stops before adding a map. Triangulate the reported face and try again.
 
 ## Build and check a local ZIP
 
