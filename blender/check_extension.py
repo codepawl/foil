@@ -188,7 +188,15 @@ def check_pin_dialog():
     operator = bpy.types.UV_OT_foil_unwrap
     for mode in ('OBJECT', 'EDIT'):
         bpy.ops.object.mode_set(mode=mode)
+        context.mode = bpy.context.mode
+        context.area = SimpleNamespace(type='VIEW_3D')
         assert operator.invoke(operator, context, None) == "This UV map has pins"
+    context.area.type = 'IMAGE_EDITOR'
+    settings = SimpleNamespace(use_uv_select_sync=False)
+    context.scene = SimpleNamespace(tool_settings=settings)
+    assert operator.invoke(operator, context, None) == "Edit mesh face selection"
+    settings.use_uv_select_sync = True
+    assert operator.invoke(operator, context, None) == "This UV map has pins"
     bpy.ops.object.mode_set(mode='OBJECT')
 
 
