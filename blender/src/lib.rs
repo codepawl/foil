@@ -1,10 +1,16 @@
-use foil_core::{optimize_uvs, pack_uvs, unwrap_and_pack, MeshInput, UnwrapConfig, UvOutput};
+use foil_core::{
+    optimize_uvs, pack_uvs, unwrap_with_options, ArtistOptions, MeshInput, UnwrapConfig, UvOutput,
+};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 type CornerUvs = Vec<[[f64; 2]; 3]>;
 
 #[pyfunction]
+#[pyo3(signature = (
+    operation, positions, faces, polygon_ids, seams, corners, margin_px, resolution,
+    *, preset = "balanced", symmetry = "off", front = "auto"
+))]
 fn process(
     py: Python<'_>,
     operation: &str,
@@ -15,6 +21,9 @@ fn process(
     corners: CornerUvs,
     margin_px: usize,
     resolution: usize,
+    preset: &str,
+    symmetry: &str,
+    front: &str,
 ) -> PyResult<(CornerUvs, usize)> {
     // Blender already distinguishes separate vertices that happen to coincide.
     let config = UnwrapConfig {
@@ -32,7 +41,8 @@ fn process(
                     forced_seams: seams,
                     face_groups: polygon_ids,
                 };
-                unwrap_and_pack(&mesh, &config)
+                let options = ArtistOptions::from_names(preset, symmetry, front)?;
+                unwrap_with_options(&mesh, &config, &options)
             }
             "pack" | "optimize" => {
                 let layout = UvOutput {

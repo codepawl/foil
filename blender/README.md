@@ -40,6 +40,29 @@ You can also add the CodePawl repository to Blender. Choose one installation met
 
 Use **F9** after unwrapping or packing to set the margin and texture size. **Ctrl Z** undoes the operation.
 
+### Choose how foil unwraps the mesh
+
+These controls are available in a [local build](#build-and-check-a-local-zip). The 0.1.0 ZIP only has margin and texture size.
+
+1. Run **Unwrap with foil**.
+2. Press **F9** to open **Adjust Last Operation**.
+3. Choose a **Preset** for the mesh.
+
+| Preset | What foil tries to do |
+| --- | --- |
+| Balanced | Keep the original balance between stretch and the number of cuts. |
+| Fewer islands | Join small islands to their neighbors while keeping marked seams. |
+| Low stretch | Reduce stretching, even if that requires more cuts. |
+| Compact | Fit the islands into less space so the mesh uses more of the texture. |
+
+**Front** tells foil where to avoid visible cuts. For a face that looks along local negative Y, choose **-Y**.
+**Auto** considers surface visibility without a preferred direction.
+
+**Symmetry** gives matching halves the same cuts and packs them separately.
+For left and right halves along local X, choose **X**.
+The mirror plane runs through the center of the bounding box. Both halves need matching polygon outlines.
+If a polygon crosses the plane, split it along the plane or choose **Off**.
+
 ## Check the result
 
 1. Open the **UV Editing** workspace.
