@@ -19,10 +19,23 @@ pub fn fibonacci_hemisphere(ray_count: usize) -> Vec<[f64; 3]> {
 }
 
 pub fn compute_edge_visibility(mesh: &PreparedMesh, ray_count: usize) -> Vec<f64> {
+    sample_edge_visibility(mesh, ray_count, false)
+}
+
+pub(crate) fn estimate_cut_costs(mesh: &PreparedMesh, ray_count: usize) -> Vec<f64> {
+    let visibilities = sample_edge_visibility(mesh, ray_count, true);
+    compute_cut_costs(mesh, &visibilities)
+}
+
+fn sample_edge_visibility(mesh: &PreparedMesh, ray_count: usize, skip_locked: bool) -> Vec<f64> {
     let bvh = TriangleBvh::build(&mesh.original_positions, &mesh.original_faces);
     let hemisphere = fibonacci_hemisphere(ray_count.max(1));
 
     let eval_edge = |edge: &crate::mesh::UndirectedEdge| -> f64 {
+        // A locked diagonal has a fixed cut cost independent of visibility.
+        if skip_locked && edge.is_locked_interior {
+            return 0.0;
+        }
         let (normal, _) = normalize3(edge.normal);
         let reference = if normal[0].abs() < 0.8 {
             [1.0, 0.0, 0.0]
@@ -83,4 +96,25 @@ pub fn compute_cut_costs(mesh: &PreparedMesh, visibilities: &[f64]) -> Vec<f64> 
             base_len * vis_factor * crease_factor
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::MeshInput;
+
+    #[test]
+    fn locked_diagonals_still_have_public_visibility_and_identical_cut_costs() {
+        let mesh = PreparedMesh::from_input(&MeshInput {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
+            faces: vec![[0, 1, 2], [0, 2, 3]],
+            face_groups: vec![0, 0],
+            forced_seams: vec![],
+        });
+        let locked = mesh.edges.iter().position(|edge| edge.is_locked_interior).unwrap();
+        let visibility = compute_edge_visibility(&mesh, 24);
+        assert_eq!(visibility[locked], 1.0);
+        assert_eq!(sample_edge_visibility(&mesh, 24, true)[locked], 0.0);
+        assert_eq!(estimate_cut_costs(&mesh, 24), compute_cut_costs(&mesh, &visibility));
+    }
 }

@@ -176,7 +176,7 @@ fn set_run_below(word: u64, bit: usize) -> usize {
 
 pub fn pack_charts(
     mesh: &PreparedMesh,
-    charts: Vec<ParameterizedChart>,
+    mut charts: Vec<ParameterizedChart>,
     config: &UnwrapConfig,
 ) -> (UvOutput, f64) {
     if charts.is_empty() {
@@ -305,10 +305,13 @@ pub fn pack_charts(
     let mut out_uvs: Vec<[f64; 2]> = Vec::new();
     let mut out_face_uvs: Vec<[usize; 3]> = vec![[0, 0, 0]; mesh.original_faces.len()];
 
-    for (chart_index, chart) in charts.iter().enumerate() {
+    for (chart_index, chart) in charts.iter_mut().enumerate() {
         let Some(placed) = placement_by_chart[chart_index] else {
             continue;
         };
+        if !fast_mode {
+            crate::parameterize::balance_area(chart);
+        }
         let uv_offset = out_uvs.len();
         let cos_a = placed.rotation_rad.cos();
         let sin_a = placed.rotation_rad.sin();
@@ -453,6 +456,12 @@ fn try_pack_at_scale(
             let height_cells = ((max_y - min_y) * GRID_SIZE as f64).ceil() as usize + 1;
 
             if width_cells + 2 * half_margin > GRID_SIZE || height_cells + 2 * half_margin > GRID_SIZE {
+                continue;
+            }
+
+            // Even at the origin this rotation cannot beat the current placement.
+            let minimum_score = (width_cells.max(height_cells) + 2 * half_margin) * 4;
+            if best_choice.as_ref().is_some_and(|best| minimum_score >= best.2) {
                 continue;
             }
 

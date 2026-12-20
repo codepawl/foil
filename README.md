@@ -107,15 +107,18 @@ Four meshes show the largest differences:
 2. Download the test meshes: `uv run python bench/fetch_benchmark.py`.
 3. Run the benchmark: `uv run python bench/run_bench.py --method foil --tag my_run`.
 
-The run prints one row for each mesh and writes `results/my_run.json`.
+The run prints one row for each mesh and writes `results/my_run.json`. The `areaErr` column
+shows how evenly the mesh gets texture space. It sums the absolute differences between
+each triangle's share of UV area and its share of surface area. A uniform scale gives 0%.
 
 ## How it works
 
 1. Clean the mesh. `foil` scales the mesh to a radius of 1 and joins vertices at the same place. Then it splits pinched vertices and joins only the faces that agree on direction.
-2. Score each edge. `foil` casts 24 rays from the edge and counts how many escape. A hidden edge or a sharp crease is a cheap place to cut.
+2. Score each edge. `foil` casts 24 rays from the edge and counts how many escape. A hidden edge or a sharp crease is a cheap place to cut. Locked polygon diagonals have a fixed cost, so they need no rays.
 3. Cut the mesh into charts along the cheap edges.
 4. Flatten each chart with SLIM, which keeps stretch low. If a chart overlaps itself or stretches too much, `foil` splits it and flattens the halves.
 5. Pack the charts. `foil` tries up to 8 rotations for each chart on a 1024 by 1024 grid. It keeps the tightest fit.
+6. Adjust UVs inside each chart while keeping its outline fixed. This reduces area distortion but can stretch triangles in one direction. `foil` limits the increase in each chart's mean symmetric Dirichlet energy to 1%. Fast mode skips this step.
 
 ## Repository layout
 

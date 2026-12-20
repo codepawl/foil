@@ -279,8 +279,7 @@ pub fn unwrap_and_pack(
     } else {
         config.rays_per_edge
     };
-    let edge_visibilities = visibility::compute_edge_visibility(&prepared, effective_rays);
-    let cut_costs = visibility::compute_cut_costs(&prepared, &edge_visibilities);
+    let cut_costs = visibility::estimate_cut_costs(&prepared, effective_rays);
     let visibility_ms = timer.elapsed_ms_and_reset();
 
     let initial_charts = segment::build_disk_charts(&prepared, &cut_costs);

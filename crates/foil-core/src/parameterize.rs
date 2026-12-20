@@ -1485,6 +1485,9 @@ fn triangle_svd_and_sd(uvs: &[[f64; 2]], face: &[usize; 3], frame: &TriFrame) ->
     ([s1_sq.sqrt(), s2_sq.sqrt()], sd)
 }
 
+mod area;
+pub(crate) use area::balance_area;
+
 #[cfg(test)]
 mod tests {
     use super::*;
