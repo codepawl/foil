@@ -125,7 +125,13 @@ fn split_distorted_chart(
             if let Some(neighbor) = mesh.face_neighbors[global_f][corner] {
                 if let Some(&n_local) = global_to_local.get(&neighbor) {
                     let eid = mesh.face_edge_indices[global_f][corner];
-                    let dual_step_weight = cut_costs[eid].max(1e-6);
+                    // A locked diagonal is expensive to cut, but its triangles belong to
+                    // one polygon and must have the same distance from either seed.
+                    let dual_step_weight = if mesh.edges[eid].is_locked_interior {
+                        0.0
+                    } else {
+                        cut_costs[eid].max(1e-6)
+                    };
                     dual_adj[local_f].push((n_local, dual_step_weight));
                 }
             }

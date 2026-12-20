@@ -491,6 +491,36 @@ fn sheet_with_private_vertices(quads_per_side: usize) -> MeshInput {
 }
 
 #[test]
+fn splitting_a_quad_sheet_keeps_both_halves_connected() {
+    let mut mesh = sheet_with_private_vertices(16);
+    for (index, pair) in mesh.faces.chunks_exact_mut(2).enumerate() {
+        let row = index / 16;
+        let column = index % 16;
+        // Vary the diagonal direction so the split cannot follow a uniform row of triangles.
+        if (row * column + row + column * column) % 9 < 4 {
+            let first = pair[0][0];
+            pair[0] = [first + 1, first + 2, first + 3];
+            pair[1] = [first + 1, first + 3, first];
+        }
+        mesh.face_groups.extend([index as u32; 2]);
+    }
+
+    // Force exactly one split even though the sheet is flat.
+    let config = UnwrapConfig {
+        sd_limit: 1.5,
+        max_split_depth: 1,
+        ..UnwrapConfig::default()
+    };
+    let (output, stats) = unwrap_and_pack(&mesh, &config).unwrap();
+    assert_eq!(stats.split_count, 1);
+    assert_eq!(stats.chart_count, 2);
+    for pair in output.face_uvs.chunks_exact(2) {
+        assert_eq!(pair[0][0], pair[1][0]);
+        assert_eq!(pair[0][2], pair[1][1]);
+    }
+}
+
+#[test]
 fn repeated_vertices_at_one_place_are_welded_into_one_chart() {
     let mesh = sheet_with_private_vertices(6);
     let (output, stats) = unwrap_and_pack(&mesh, &UnwrapConfig::default()).unwrap();
