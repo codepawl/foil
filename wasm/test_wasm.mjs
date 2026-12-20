@@ -205,6 +205,12 @@ test("artist settings preserve defaults and split symmetric halves into separate
     assert.equal(result.stats.chart_count, 2);
     assert.notEqual(result.faceUvs[1], result.faceUvs[5]);
     assert.notEqual(result.faceUvs[2], result.faceUvs[4]);
+    const uv = expandCorners(result);
+    const reflectionSum = uv[0] + uv[6];
+    for (const [left, right] of [[0,3], [1,5], [2,4]]) {
+      assert.ok(Math.abs(uv[2 * left] + uv[2 * right] - reflectionSum) < 1e-6);
+      assert.ok(Math.abs(uv[2 * left + 1] - uv[2 * right + 1]) < 1e-6);
+    }
   }
 });
 
@@ -254,6 +260,10 @@ test("optimizeUvs moves the interior toward the center and preserves the UV tile
   const faces = [0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4];
   const points = [[2, 0], [3, 0], [3, 1], [2, 1], [2.65, 0.4]];
   const cornerUvs = Float32Array.from(faces.flatMap((vertex) => points[vertex]));
+  const pinnedCorners = new Uint8Array(faces.length);
+  pinnedCorners[2] = 1;
+  const pinned = optimizeUvs({ positions, faces, cornerUvs, pinnedCorners });
+  assert.deepEqual(expandCorners(pinned), cornerUvs);
   const result = optimizeUvs({ positions, faces, cornerUvs });
 
   assert.equal(result.stats.chart_count, 1);
@@ -294,4 +304,83 @@ test("packUvs and optimizeUvs reject malformed buffers and recover after Rust er
     assert.throws(() => operation({ ...mesh, cornerUvs: [0, 0, 0, 0, 0, 0] }), /area/);
     assertValidUvResult(mesh.positions, mesh.faces, operation(mesh), "valid triangle");
   }
+});
+
+function expandCorners({ uvs, faceUvs }) {
+  return Float32Array.from({ length: 2 * faceUvs.length }, (_, axis) =>
+    uvs[2 * faceUvs[Math.floor(axis / 2)] + (axis % 2)]);
+}
+
+const square = {
+  positions: [0,0,0, 1,0,0, 1,1,0, 0,1,0],
+  faces: [0,1,2, 0,2,3],
+};
+
+test("material IDs split shared edges only where the material changes", async () => {
+  const foil = loadFoilWasmSync(await readFile(WASM_PATH));
+  const cornerUvs = [0,0, 1,0, 1,1, 0,0, 1,1, 0,1];
+  for (const operation of [foil.unwrapAndPack, foil.packUvs, foil.optimizeUvs]) {
+    const same = operation({ ...square, cornerUvs, materialIds: [7, 7] });
+    const split = operation({ ...square, cornerUvs, materialIds: new Uint32Array([7, 9]) });
+    assert.equal(same.stats.chart_count, 1);
+    assert.equal(split.stats.chart_count, 2);
+    assert.notEqual(split.faceUvs[0], split.faceUvs[3]);
+    assert.notEqual(split.faceUvs[2], split.faceUvs[4]);
+    assertValidUvResult(square.positions, square.faces, split, "material split");
+  }
+});
+
+test("pinned and unselected triangles keep their coordinates during unwrap and pack", async () => {
+  const foil = loadFoilWasmSync(await readFile(WASM_PATH));
+  const cornerUvs = new Float32Array([0.05,0.05, 0.2,0.05, 0.2,0.2, 2,0, 3,1, 2,1]);
+  for (const operation of [foil.unwrapAndPack, foil.packUvs]) {
+    for (const mask of [{ selectedFaces: [0,1] }, { pinnedCorners: [0,1,0, 0,0,0] }]) {
+      const result = operation({ ...square, cornerUvs, ...mask });
+      const output = expandCorners(result);
+      assert.deepEqual(output.slice(0, 6), cornerUvs.slice(0, 6));
+      assert.notDeepEqual(output.slice(6), cornerUvs.slice(6));
+      assertValidUvResult(square.positions, square.faces, result, "partial edit");
+    }
+  }
+  const joined = new Float32Array([0,0, 1,0, 1,1, 0,0, 1,1, 0,1]);
+  const pinned = foil.packUvs({ ...square, cornerUvs: joined, pinnedCorners: [0,1,0, 0,0,0] });
+  assert.deepEqual(expandCorners(pinned), joined);
+});
+
+test("packing with lockRotation keeps a diagonal edge pointing in the same direction", async () => {
+  const { packUvs } = loadFoilWasmSync(await readFile(WASM_PATH));
+  const triangle = {
+    positions: square.positions,
+    faces: [0,1,2],
+    cornerUvs: [2,0, 3,2, 2,1],
+  };
+  const result = packUvs({ ...triangle, lockRotation: true, marginPx: 0, resolution: 32 });
+  assertValidUvResult(triangle.positions, triangle.faces, result, "locked rotation");
+  const [u, v, x, y] = expandCorners(result);
+  assert.ok(x > u);
+  assert.ok(Math.abs((y - v) - 2 * (x - u)) < 1e-6);
+});
+
+test("reject invalid masks, material IDs and missing source UVs before reading WASM memory", async () => {
+  const { unwrapAndPack, packUvs, optimizeUvs } = loadFoilWasmSync(await readFile(WASM_PATH));
+  const cornerUvs = [0,0, 1,0, 1,1, 0,0, 1,1, 0,1];
+  assert.throws(() => unwrapAndPack({ ...square, selectedFaces: [1,0] }), /cornerUvs/);
+  assert.throws(() => unwrapAndPack({ ...square, pinnedCorners: [1,0,0, 0,0,0] }), /cornerUvs/);
+  for (const operation of [unwrapAndPack, packUvs, optimizeUvs]) {
+    const mesh = { ...square, cornerUvs };
+    assert.throws(() => operation({ ...mesh, pinnedCorners: [1,1] }), /pinnedCorners/);
+    assert.throws(() => operation({ ...mesh, pinnedCorners: [0,0,256, 0,0,0] }), /pinnedCorners/);
+    assert.throws(() => operation({ ...mesh, selectedFaces: [0,0.5] }), /selectedFaces/);
+    assert.throws(() => operation({ ...mesh, selectedFaces: [1] }), /selectedFaces/);
+    assert.throws(() => operation({ ...mesh, materialIds: [1] }), /materialIds/);
+    assert.throws(() => operation({ ...mesh, materialIds: [-1,1] }), /materialIds/);
+    assert.throws(() => operation({ ...mesh, lockRotation: "false" }), /lockRotation/);
+  }
+  assert.throws(() => optimizeUvs({ ...square, cornerUvs, lockRotation: true }), /lockRotation/);
+  assert.throws(() => unwrapAndPack({ ...square, cornerUvs, selectedFaces: [0,0] }), /select/i);
+  assert.throws(() => unwrapAndPack({
+    ...square, cornerUvs, selectedFaces: [0,1], faceGroups: [4,4],
+  }), /polygon/i);
+  const result = unwrapAndPack({ ...square, selectedFaces: [1,1], pinnedCorners: new Uint8Array(6) });
+  assert.deepEqual(result.uvs, unwrapAndPack(square).uvs);
 });

@@ -11,6 +11,7 @@ function validate(source, channel, overwrite) {
   if (!channels.has(channel)) {
     throw new Error("Choose uv, uv1, uv2 or uv3 for the output channel.");
   }
+  if (typeof overwrite !== "boolean") throw new TypeError("Pass a boolean for overwrite.");
   if (source.hasAttribute(channel) && !overwrite) {
     throw new Error(`${channel} already exists. Choose another channel or pass overwrite: true.`);
   }
@@ -44,6 +45,27 @@ function cornerCoordinates(source, faces, sourceChannel) {
     values[corner * 2 + 1] = uv.getY(faces[corner]);
   }
   return values;
+}
+
+function groupMaterials(groups, cornerCount) {
+  const materials = new Uint32Array(cornerCount / 3);
+  const covered = new Uint8Array(materials.length);
+  for (const { start, count, materialIndex = 0 } of groups) {
+    if (!Number.isInteger(start) || !Number.isInteger(count) || start < 0 || count < 0 ||
+        start % 3 !== 0 || count % 3 !== 0 || start + count > cornerCount) {
+      throw new RangeError("Use groups of whole triangles inside the geometry.");
+    }
+    if (!Number.isInteger(materialIndex) || materialIndex < 0 || materialIndex > 0xffffffff) {
+      throw new RangeError("Pass an unsigned 32-bit materialIndex for each group.");
+    }
+    for (let face = start / 3; face < (start + count) / 3; face++) {
+      if (covered[face]) throw new Error("Remove overlapping material groups.");
+      covered[face] = 1;
+      materials[face] = materialIndex;
+    }
+  }
+  if (covered.includes(0)) throw new Error("Cover every triangle with material groups.");
+  return materials;
 }
 
 function copyAttribute(attribute, vertices) {
@@ -100,8 +122,16 @@ function applyUvs(source, faces, channel, { uvs, faceUvs }) {
 }
 
 async function transform(source, method, options = {}) {
-  const { channel = "uv1", sourceChannel = "uv", overwrite = false, worker = false, ...settings } = options;
+  const {
+    channel = "uv1", sourceChannel = "uv", overwrite = false, worker = false,
+    splitByMaterial = false, ...settings
+  } = options;
   validate(source, channel, overwrite);
+  if ("cornerUvs" in settings) throw new Error("Use sourceChannel to read UVs from the geometry.");
+  if (typeof splitByMaterial !== "boolean") throw new TypeError("Pass a boolean for splitByMaterial.");
+  if (splitByMaterial && settings.materialIds !== undefined) {
+    throw new Error("Choose either splitByMaterial or materialIds.");
+  }
   const position = source.getAttribute("position");
   const faces = source.index
     ? new Uint32Array(source.index.array)
@@ -111,7 +141,10 @@ async function transform(source, method, options = {}) {
     ? copyAttribute(position, Array.from({ length: position.count }, (_, index) => index)).array
     : worker ? new Float32Array(position.array) : position.array;
   const input = { ...settings, positions, faces };
-  if (method !== "unwrapAndPack") {
+  if (splitByMaterial && source.groups.length) {
+    input.materialIds = groupMaterials(source.groups, faces.length);
+  }
+  if (method !== "unwrapAndPack" || input.pinnedCorners?.includes(1) || input.selectedFaces?.includes(0)) {
     input.cornerUvs = cornerCoordinates(source, faces, sourceChannel);
   }
   let result;

@@ -2,8 +2,8 @@ use std::alloc::{alloc, dealloc, Layout};
 use std::slice;
 
 use foil_core::{
-    optimize_uvs, pack_uvs, unwrap_with_options, ArtistOptions, MeshInput, UnwrapConfig,
-    UnwrapStats, UvOutput,
+    edit_uvs, optimize_uvs, pack_uvs, unwrap_with_options, ArtistOptions, EditOptions, MeshInput,
+    UnwrapConfig, UnwrapStats, UvOperation, UvOutput,
 };
 
 const HEADER_BYTES: usize = 20;
@@ -110,6 +110,76 @@ pub extern "C" fn unwrap_pack_v3_f32(
     symmetry: u32,
     front: u32,
 ) -> *mut u8 {
+    edit_uvs_f32(
+        positions_pointer,
+        vertex_count,
+        faces_pointer,
+        face_count,
+        forced_seams_pointer,
+        forced_seam_count,
+        face_groups_pointer,
+        face_group_count,
+        margin_px,
+        resolution,
+        sd_limit,
+        rays_per_edge,
+        fast_mode,
+        preset,
+        symmetry,
+        front,
+        0,
+        std::ptr::null(),
+        std::ptr::null(),
+        std::ptr::null(),
+        std::ptr::null(),
+        0,
+    )
+}
+
+// Null means the corresponding option was omitted. Otherwise the caller
+// provides a readable buffer of the exact length implied by the mesh.
+unsafe fn optional_slice<'a, T>(pointer: *const T, count: usize) -> &'a [T] {
+    if pointer.is_null() {
+        &[]
+    } else {
+        unsafe { slice::from_raw_parts(pointer, count) }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn edit_uvs_f32(
+    positions_pointer: *const f32,
+    vertex_count: usize,
+    faces_pointer: *const u32,
+    face_count: usize,
+    forced_seams_pointer: *const u32,
+    forced_seam_count: usize,
+    face_groups_pointer: *const u32,
+    face_group_count: usize,
+    margin_px: u32,
+    resolution: u32,
+    sd_limit: f32,
+    rays_per_edge: u32,
+    fast_mode: u32,
+    preset: u32,
+    symmetry: u32,
+    front: u32,
+    operation: u32,
+    corner_uvs_pointer: *const f32,
+    pinned_pointer: *const u8,
+    selected_pointer: *const u8,
+    materials_pointer: *const u32,
+    lock_rotation: u32,
+) -> *mut u8 {
+    let mode = match operation {
+        0 => UvOperation::Unwrap,
+        1 => UvOperation::Pack,
+        2 => UvOperation::Optimize,
+        _ => return write_error_buffer("Choose unwrap, pack or optimize"),
+    };
+    if face_count > isize::MAX as usize / 24 || forced_seam_count > isize::MAX as usize / 8 {
+        return write_error_buffer("Pass buffers within the WASM memory limit");
+    }
     // Numeric IDs are part of the WASM ABI. Keep the order in sync with wasm/foil.mjs.
     let (Some(&preset), Some(&symmetry), Some(&front)) = (
         ["balanced", "fewer-islands", "low-stretch", "compact"].get(preset as usize),
@@ -159,10 +229,10 @@ pub extern "C" fn unwrap_pack_v3_f32(
         face_groups,
     };
     let mut config = UnwrapConfig::default();
-    if margin_px > 0 {
+    if operation != 0 || margin_px > 0 {
         config.margin_px = margin_px as usize;
     }
-    if resolution >= 64 {
+    if operation != 0 || resolution >= 64 {
         config.resolution = resolution as usize;
     }
     if sd_limit > 1.0 && sd_limit.is_finite() {
@@ -173,7 +243,29 @@ pub extern "C" fn unwrap_pack_v3_f32(
     }
     config.fast_mode = fast_mode != 0;
 
-    write_result(unwrap_with_options(&input, &config, &options))
+    if operation == 0
+        && pinned_pointer.is_null()
+        && selected_pointer.is_null()
+        && materials_pointer.is_null()
+        && lock_rotation == 0
+        && corner_uvs_pointer.is_null()
+    {
+        return write_result(unwrap_with_options(&input, &config, &options));
+    }
+    let corner_count = face_count * 3;
+    let raw_uvs = unsafe { optional_slice(corner_uvs_pointer, corner_count * 2) };
+    let corner_uvs: Vec<_> = raw_uvs
+        .chunks_exact(2)
+        .map(|pair| [pair[0] as f64, pair[1] as f64])
+        .collect();
+    let edits = EditOptions {
+        corner_uvs: &corner_uvs,
+        pinned_corners: unsafe { optional_slice(pinned_pointer, corner_count) },
+        selected_faces: unsafe { optional_slice(selected_pointer, face_count) },
+        materials: unsafe { optional_slice(materials_pointer, face_count) },
+        lock_rotation: lock_rotation != 0,
+    };
+    write_result(edit_uvs(&input, &config, &options, mode, &edits))
 }
 
 fn write_result(result: Result<(UvOutput, UnwrapStats), String>) -> *mut u8 {
