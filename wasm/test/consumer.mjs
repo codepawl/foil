@@ -159,8 +159,10 @@ test("pins and partial selections read the requested UV layer without detaching 
   }
   const pinned = await pack(source, { sourceChannel: "uv2", pinnedCorners, worker: true });
   const relaxed = await optimize(source, { sourceChannel: "uv2", pinnedCorners, worker: true });
-  for (const result of [pinned, relaxed]) {
+  const partial = await optimize(source, { sourceChannel: "uv2", selectedFaces });
+  for (const result of [pinned, relaxed, partial]) {
     compareCorners(source, result);
+    assert.equal(result.attributes.position.count, source.attributes.position.count);
     for (let corner = 0; corner < 6; corner++) {
       assert.deepEqual(uvAt(result, "uv1", corner), uvAt(source, "uv2", corner));
     }

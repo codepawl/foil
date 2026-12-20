@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
 mod artist;
+mod edit;
+pub use edit::{edit_uvs, EditOptions, UvOperation};
 mod join;
 mod symmetry;
 pub use artist::{ArtistOptions, Axis, Front, UnwrapPreset};
@@ -71,7 +73,7 @@ impl Default for UnwrapConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UnwrapStats {
     pub chart_count: usize,
     pub pack_scale: f64,
@@ -274,6 +276,20 @@ pub fn unwrap_with_options(
     config: &UnwrapConfig,
     options: &ArtistOptions,
 ) -> Result<(UvOutput, UnwrapStats), String> {
+    let rules = pack::PackRules {
+        paired: options.symmetry.is_some(),
+        ..Default::default()
+    };
+    unwrap_constrained(input, config, options, &[], &rules)
+}
+
+fn unwrap_constrained(
+    input: &MeshInput,
+    config: &UnwrapConfig,
+    options: &ArtistOptions,
+    materials: &[u32],
+    rules: &pack::PackRules<'_>,
+) -> Result<(UvOutput, UnwrapStats), String> {
     if input.positions.is_empty() || input.faces.is_empty() {
         return Err("Input mesh has no vertices or faces".to_string());
     }
@@ -281,11 +297,12 @@ pub fn unwrap_with_options(
 
     let mut timer = StageTimer::start();
     // Weld on the input coordinates: scaling can round two distinct places to one.
-    let pipeline_input = if config.weld_positions {
+    let mut pipeline_input = if config.weld_positions {
         normalize_to_unit_size(&weld_coincident_positions(input))
     } else {
         normalize_to_unit_size(input)
     };
+    edit::mark_material_seams(&mut pipeline_input, materials);
     let mut prep_ms = 0.0;
     let mut visibility_ms = 0.0;
     let mut segment_ms = 0.0;
@@ -353,14 +370,15 @@ pub fn unwrap_with_options(
         None => solve(&pipeline_input),
     };
     let chart_count = charts.len();
-    let (uv_output, pack_scale) = pack::pack_artist_layout(
+    let (uv_output, pack_scale) = pack::pack_constrained(
         &input.positions,
         &input.faces,
         charts,
         config,
         balance && options.symmetry.is_none(),
         options.preset == UnwrapPreset::Compact,
-    );
+        rules,
+    )?;
     let pack_ms = timer.elapsed_ms_and_reset();
 
     Ok((
