@@ -176,16 +176,26 @@ fn set_run_below(word: u64, bit: usize) -> usize {
 
 pub fn pack_charts(
     mesh: &PreparedMesh,
+    charts: Vec<ParameterizedChart>,
+    config: &UnwrapConfig,
+) -> (UvOutput, f64) {
+    pack_layout(&mesh.original_positions, &mesh.original_faces, charts, config, !config.fast_mode)
+}
+
+pub(crate) fn pack_layout(
+    positions: &[[f64; 3]],
+    faces: &[[usize; 3]],
     mut charts: Vec<ParameterizedChart>,
     config: &UnwrapConfig,
+    balance_area: bool,
 ) -> (UvOutput, f64) {
     if charts.is_empty() {
         return (
             UvOutput {
-                positions: mesh.original_positions.clone(),
+                positions: positions.to_vec(),
                 uvs: vec![[0.0, 0.0]],
-                face_positions: mesh.original_faces.clone(),
-                face_uvs: vec![[0, 0, 0]; mesh.original_faces.len()],
+                face_positions: faces.to_vec(),
+                face_uvs: vec![[0, 0, 0]; faces.len()],
             },
             0.0,
         );
@@ -303,13 +313,13 @@ pub fn pack_charts(
     }
 
     let mut out_uvs: Vec<[f64; 2]> = Vec::new();
-    let mut out_face_uvs: Vec<[usize; 3]> = vec![[0, 0, 0]; mesh.original_faces.len()];
+    let mut out_face_uvs: Vec<[usize; 3]> = vec![[0, 0, 0]; faces.len()];
 
     for (chart_index, chart) in charts.iter_mut().enumerate() {
         let Some(placed) = placement_by_chart[chart_index] else {
             continue;
         };
-        if !fast_mode {
+        if balance_area {
             crate::parameterize::balance_area(chart);
         }
         let uv_offset = out_uvs.len();
@@ -341,9 +351,9 @@ pub fn pack_charts(
     let total_packed_area = total_area_2d * best_scale * best_scale;
     (
         UvOutput {
-            positions: mesh.original_positions.clone(),
+            positions: positions.to_vec(),
             uvs: out_uvs,
-            face_positions: mesh.original_faces.clone(),
+            face_positions: faces.to_vec(),
             face_uvs: out_face_uvs,
         },
         total_packed_area,

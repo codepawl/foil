@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
 mod fast_hash;
+mod existing;
+pub use existing::{optimize_uvs, pack_uvs};
 pub mod bvh;
 pub mod mesh;
 pub mod pack;

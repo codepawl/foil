@@ -1434,7 +1434,7 @@ fn build_tri_frames(positions: &[[f64; 3]], faces: &[[usize; 3]]) -> Vec<TriFram
 }
 
 #[inline]
-fn signed_uv_area(uvs: &[[f64; 2]], face: [usize; 3]) -> f64 {
+pub(crate) fn signed_uv_area(uvs: &[[f64; 2]], face: [usize; 3]) -> f64 {
     let q0 = uvs[face[0]];
     let q1 = uvs[face[1]];
     let q2 = uvs[face[2]];
@@ -1486,7 +1486,7 @@ fn triangle_svd_and_sd(uvs: &[[f64; 2]], face: &[usize; 3], frame: &TriFrame) ->
 }
 
 mod area;
-pub(crate) use area::balance_area;
+pub(crate) use area::{balance_area, balance_existing};
 
 #[cfg(test)]
 mod tests {

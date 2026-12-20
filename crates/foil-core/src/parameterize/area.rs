@@ -76,6 +76,53 @@ fn improves_chart(chart: &ParameterizedChart, candidate: &[[f64; 2]], frames: &[
     gain > 0.0 && stretch <= chart.sym_dirichlet_mean * chart.area_3d * 1.01
 }
 
+// Existing islands can be translated, mirrored or scaled independently. Work in
+// positive, equal-area coordinates and only write back vertices that actually move.
+pub(crate) fn balance_existing(chart: &mut ParameterizedChart) {
+    let disk = &chart.disk;
+    if disk.boundary_loop.is_empty() || disk.boundary_loop.len() == chart.uvs.len() {
+        return;
+    }
+    let frames = build_tri_frames(&disk.local_positions, &disk.local_faces);
+    let surface: f64 = frames.iter().map(|frame| frame.area_3d).sum();
+    let sign = signed_uv_area(&chart.uvs, disk.local_faces[0]).signum();
+    let scale = (surface / chart.area_3d).sqrt();
+    if !scale.is_finite() || scale == 0.0 {
+        return;
+    }
+    let origin = chart.uvs[0];
+    let normalized: Vec<_> = chart
+        .uvs
+        .iter()
+        .map(|point| {
+            [
+                (point[0] - origin[0]) * scale,
+                (point[1] - origin[1]) * scale * sign,
+            ]
+        })
+        .collect();
+    let mut energy = 0.0;
+    for (face, frame) in disk.local_faces.iter().zip(&frames) {
+        if frame.area_3d <= 1e-12 || signed_uv_area(&normalized, *face) <= 1e-10 {
+            return;
+        }
+        energy += frame.area_3d * triangle_svd_and_sd(&normalized, face, frame).1;
+    }
+    chart.sym_dirichlet_mean = energy / surface;
+    chart.area_3d = surface;
+    let mut original = std::mem::replace(&mut chart.uvs, normalized.clone());
+    balance_area(chart);
+    for (index, point) in chart.uvs.iter().enumerate() {
+        if *point != normalized[index] {
+            original[index] = [
+                origin[0] + point[0] / scale,
+                origin[1] + point[1] / scale * sign,
+            ];
+        }
+    }
+    chart.uvs = original;
+}
+
 /// Adjust only interior vertices after placement. The boundary, seams and pack mask stay fixed.
 pub(crate) fn balance_area(chart: &mut ParameterizedChart) {
     let disk = &chart.disk;
