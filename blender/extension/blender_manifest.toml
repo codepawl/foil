@@ -1,0 +1,11 @@
+schema_version = "1.0.0"
+id = "foil"
+version = "0.1.0"
+name = "foil"
+tagline = "Unwrap a mesh, optimize UVs or pack islands into a new UV map"
+maintainer = "CodePawl"
+type = "add-on"
+website = "https://github.com/codepawl/foil"
+tags = ["UV"]
+blender_version_min = "4.2.0"
+license = ["SPDX:MIT"]
