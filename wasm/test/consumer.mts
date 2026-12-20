@@ -23,3 +23,17 @@ foil.packUvs({ ...triangle, cornerUvs });
 foil.optimizeUvs({ ...triangle, cornerUvs });
 // @ts-expect-error Existing UVs are required for packing.
 foil.packUvs(triangle);
+const pinnedCorners = new Uint8Array([0, 1, 0]);
+const selectedFaces = [0, 1] as const;
+await unwrap(input, { selectedFaces, sourceChannel: "uv", splitByMaterial: true, worker: true });
+await pack(input, { materialIds: new Uint16Array([1, 2]), lockRotation: true });
+await optimize(input, { selectedFaces, splitByMaterial: true });
+foil.unwrapAndPack({ ...triangle, cornerUvs, pinnedCorners, materialIds: [1] });
+foil.packUvs({ ...triangle, cornerUvs, lockRotation: true, pinnedCorners });
+foil.optimizeUvs({ ...triangle, cornerUvs, pinnedCorners });
+// @ts-expect-error Use sourceChannel with the Three.js adapter.
+await unwrap(input, { cornerUvs });
+// @ts-expect-error Optimization has no packing step.
+await optimize(input, { lockRotation: true });
+// @ts-expect-error The pin mask contains numbers.
+foil.optimizeUvs({ ...triangle, cornerUvs, pinnedCorners: [false, true, false] });

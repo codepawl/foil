@@ -2,6 +2,7 @@
 use crate::fast_hash::HashMap;
 use crate::parameterize::{balance_existing, ParameterizedChart};
 use crate::segment::ChartDisk;
+use crate::EditOptions;
 use crate::{pack, validate_input, MeshInput, StageTimer, UnwrapConfig, UnwrapStats, UvOutput};
 
 /// Fit existing islands into one tile using translation, rotation and a common scale.
@@ -10,8 +11,47 @@ pub fn pack_uvs(
     input: &UvOutput,
     config: &UnwrapConfig,
 ) -> Result<(UvOutput, UnwrapStats), String> {
+    pack_edited(input, config, &EditOptions::default(), &[])
+}
+
+pub(crate) fn pack_edited(
+    input: &UvOutput,
+    config: &UnwrapConfig,
+    edit: &EditOptions<'_>,
+    reserved: &[[[f64; 2]; 3]],
+) -> Result<(UvOutput, UnwrapStats), String> {
     let mut timer = StageTimer::start();
-    let (mut charts, mut stats) = islands(input, config)?;
+    let (charts, mut stats) = islands(input, config, edit.materials)?;
+    // A pin fixes the whole island during a rigid packing operation.
+    let (fixed, mut charts): (Vec<_>, Vec<_>) = charts.into_iter().partition(|chart| {
+        !edit.pinned_corners.is_empty()
+            && chart
+                .disk
+                .global_faces
+                .iter()
+                .any(|&i| edit.pinned_corners[3 * i..3 * i + 3].contains(&1))
+    });
+    if charts.is_empty() {
+        // The source may have one UV index per corner. Retain island connectivity.
+        let mut output = UvOutput {
+            positions: input.positions.clone(),
+            face_positions: input.face_positions.clone(),
+            uvs: Vec::new(),
+            face_uvs: vec![[0; 3]; input.face_positions.len()],
+        };
+        for chart in fixed {
+            append_chart(&mut output, chart);
+        }
+        stats.prep_ms = timer.elapsed_ms_and_reset();
+        stats.runtime_ms = stats.prep_ms;
+        return Ok((output, stats));
+    }
+    let mut obstacles = reserved.to_vec();
+    for chart in &fixed {
+        for &face in &chart.disk.local_faces {
+            obstacles.push(face.map(|i| chart.uvs[i]));
+        }
+    }
     // Remove old tile offsets before rotating. A shared scale preserves relative texel density.
     let mut extent = 0.0_f64;
     for chart in &mut charts {
@@ -40,14 +80,25 @@ pub fn pack_uvs(
             .sum();
     }
     stats.prep_ms = timer.elapsed_ms_and_reset();
-    let (output, coverage) = pack::pack_layout(
+    let rules = pack::PackRules {
+        lock_rotation: edit.lock_rotation,
+        paired: false,
+        reserved: &obstacles,
+    };
+    let (mut output, coverage) = pack::pack_constrained(
         &input.positions,
         &input.face_positions,
         charts,
         config,
         false,
-    );
+        false,
+        &rules,
+    )?;
     stats.pack_scale = coverage;
+    for chart in fixed {
+        stats.pack_scale += chart.area_3d;
+        append_chart(&mut output, chart);
+    }
     stats.pack_ms = timer.elapsed_ms_and_reset();
     stats.runtime_ms = stats.prep_ms + stats.pack_ms;
     Ok((output, stats))
@@ -59,8 +110,24 @@ pub fn optimize_uvs(
     input: &UvOutput,
     config: &UnwrapConfig,
 ) -> Result<(UvOutput, UnwrapStats), String> {
+    optimize_edited(input, config, &EditOptions::default())
+}
+
+fn append_chart(output: &mut UvOutput, chart: ParameterizedChart) {
+    let offset = output.uvs.len();
+    output.uvs.extend(chart.uvs);
+    for (face, local) in chart.disk.global_faces.iter().zip(chart.disk.local_faces) {
+        output.face_uvs[*face] = local.map(|index| offset + index);
+    }
+}
+
+pub(crate) fn optimize_edited(
+    input: &UvOutput,
+    config: &UnwrapConfig,
+    edit: &EditOptions<'_>,
+) -> Result<(UvOutput, UnwrapStats), String> {
     let mut timer = StageTimer::start();
-    let (charts, mut stats) = islands(input, config)?;
+    let (charts, mut stats) = islands(input, config, edit.materials)?;
     stats.prep_ms = timer.elapsed_ms_and_reset();
     let mut output = UvOutput {
         positions: input.positions.clone(),
@@ -69,12 +136,21 @@ pub fn optimize_uvs(
         face_uvs: vec![[0; 3]; input.face_positions.len()],
     };
     for mut chart in charts {
-        balance_existing(&mut chart);
-        let offset = output.uvs.len();
-        output.uvs.extend(chart.uvs);
-        for (face, local) in chart.disk.global_faces.iter().zip(chart.disk.local_faces) {
-            output.face_uvs[*face] = local.map(|index| offset + index);
+        if !edit.pinned_corners.is_empty() {
+            // Existing layouts store a set of fixed vertices in boundary_loop.
+            let disk = &mut chart.disk;
+            for (&i, local) in disk.global_faces.iter().zip(&disk.local_faces) {
+                for (j, &vertex) in local.iter().enumerate() {
+                    if edit.pinned_corners[3 * i + j] != 0 {
+                        disk.boundary_loop.push(vertex);
+                    }
+                }
+            }
+            disk.boundary_loop.sort_unstable();
+            disk.boundary_loop.dedup();
         }
+        balance_existing(&mut chart);
+        append_chart(&mut output, chart);
     }
     stats.parameterize_ms = timer.elapsed_ms_and_reset();
     stats.runtime_ms = stats.prep_ms + stats.parameterize_ms;
@@ -103,6 +179,20 @@ fn prepared_layout(input: &UvOutput, config: &UnwrapConfig) -> Result<MeshInput,
     Ok(crate::normalize_to_unit_size(&mesh))
 }
 
+pub(crate) fn check_uv_area(
+    uvs: &[[f64; 2]],
+    face: [usize; 3],
+    index: usize,
+) -> Result<(), String> {
+    let area = crate::parameterize::signed_uv_area(uvs, face);
+    if !area.is_finite() || area == 0.0 {
+        return Err(format!(
+            "Face {index} needs a UV triangle with finite nonzero area"
+        ));
+    }
+    Ok(())
+}
+
 fn corner_ids(input: &UvOutput, mesh: &MeshInput) -> Result<Vec<[usize; 3]>, String> {
     let mut vertices = std::collections::HashMap::new();
     let mut faces = Vec::with_capacity(mesh.faces.len());
@@ -117,12 +207,7 @@ fn corner_ids(input: &UvOutput, mesh: &MeshInput) -> Result<Vec<[usize; 3]>, Str
             let next = vertices.len();
             ids[corner] = *vertices.entry(key).or_insert(next);
         }
-        let area = crate::parameterize::signed_uv_area(&input.uvs, *uv_face);
-        if !area.is_finite() || area == 0.0 {
-            return Err(format!(
-                "Face {index} needs a UV triangle with finite nonzero area"
-            ));
-        }
+        check_uv_area(&input.uvs, *uv_face, index)?;
         faces.push(ids);
     }
 
@@ -132,6 +217,7 @@ fn corner_ids(input: &UvOutput, mesh: &MeshInput) -> Result<Vec<[usize; 3]>, Str
 fn islands(
     input: &UvOutput,
     config: &UnwrapConfig,
+    materials: &[u32],
 ) -> Result<(Vec<ParameterizedChart>, UnwrapStats), String> {
     let mesh = prepared_layout(input, config)?;
     let faces = corner_ids(input, &mesh)?;
@@ -184,7 +270,10 @@ fn islands(
                 let edge = (face[corner], face[next]);
                 let reverse = (edge.1, edge.0);
                 match directed.get(&reverse) {
-                    Some(&Some(other)) if directed[&edge].is_some() => {
+                    Some(&Some(other))
+                        if directed[&edge].is_some()
+                            && materials.get(index) == materials.get(other) =>
+                    {
                         paired += 1;
                         if !visited[other] {
                             visited[other] = true;

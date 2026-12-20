@@ -69,8 +69,34 @@ const atlas = await unwrap(geometry, {
 `front` points toward the viewer in local coordinates. It accepts `"x"`, `"-x"`, `"y"`, `"-y"`, `"z"` or `"-z"`. The default `"auto"` gives no axis priority.
 
 For matching halves, `symmetry: "x"` mirrors the layout across a plane through the center of the bounding box, perpendicular to X.
-The two halves occupy separate texture space. The mesh needs matching sides with edges along the plane.
+The packer places matching islands side by side with their edges mirrored. Each half gets its own texture space. The mesh needs matching sides with edges along the plane.
 The other choices are `"y"`, `"z"` and `"off"` (default).
+
+## Edit part of a UV map
+
+Build from source for these options. To keep a painted area in place, select only the triangles you want to change. This example repacks the second triangle of a plane into the space left by the first.
+
+```js
+import { PlaneGeometry } from "three";
+import { pack } from "@codepawlhq/foil/three";
+
+const plane = new PlaneGeometry();
+plane.getAttribute("uv").array.set([0,0.4, 0.4,0.4, 0,0, 0.4,0]);
+const edited = await pack(plane, {
+  sourceChannel: "uv",
+  channel: "uv1",
+  selectedFaces: new Uint8Array([0, 1]),
+  lockRotation: true,
+  worker: true,
+});
+```
+
+- `selectedFaces` takes one 0 or 1 per triangle. Use 1 to edit a triangle and 0 to copy its UVs. Select at least one triangle. If you use `faceGroups`, select whole polygons.
+- `pinnedCorners` takes one 0 or 1 per triangle corner in index order. A 1 keeps that UV fixed. During unwrap it fixes the whole triangle or polygon. During packing it fixes the whole island in the selection. During optimization it fixes that UV vertex.
+- `lockRotation: true` keeps the orientation of each island during packing. On unwrap, foil still computes the initial orientation.
+- `splitByMaterial: true` cuts islands where adjacent triangles have different `materialIndex` values. If you supply geometry groups, cover every triangle exactly once. For custom assignments, omit this flag and pass `materialIds` with one unsigned integer per triangle. Give each polygon a single material.
+
+For pins or a partial selection, `unwrap` reads `sourceChannel` just like `pack`. The source defaults to `uv`. The packer leaves room for fixed triangles and reports an error if the remaining islands cannot fit.
 
 ## Typed arrays
 
@@ -90,4 +116,6 @@ const packed = foil.packUvs({ ...mesh, cornerUvs });
 const relaxed = foil.optimizeUvs({ ...mesh, cornerUvs });
 ```
 
-Each `faceUvs` entry indexes one pair in `uvs`. The entries follow the same corner order as `faces`. Each input corner needs two numbers in `cornerUvs`. For a custom loader, pass bytes or a compiled WebAssembly module to `loadFoilWasm` or `loadFoilWasmSync`.
+Each `faceUvs` entry indexes one pair in `uvs`. The entries follow the same corner order as `faces`. Each input corner needs two numbers in `cornerUvs`. For partial unwraps or pins, supply `cornerUvs` to `unwrapAndPack` as well. The masks, `materialIds` and `lockRotation` work the same way as in Three.js.
+
+For a custom loader, pass bytes or a compiled WebAssembly module to `loadFoilWasm` or `loadFoilWasmSync`.

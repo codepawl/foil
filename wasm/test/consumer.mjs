@@ -110,3 +110,93 @@ test("pack and optimize use the requested channel on the installed wasm binary",
   assert.equal(typeof foil.packUvs, "function");
   assert.equal(typeof foil.optimizeUvs, "function");
 });
+
+test("splitByMaterial uses material indices, respects group order and works in workers", async () => {
+  const plane = new THREE.PlaneGeometry();
+  plane.addGroup(3, 3, 9);
+  plane.addGroup(0, 3, 7);
+  const original = await unwrap(plane);
+  assert.equal(original.attributes.position.count, 4);
+  for (const source of [plane, plane.toNonIndexed()]) {
+    const direct = await unwrap(source, { splitByMaterial: true });
+    const worker = await unwrap(source, { splitByMaterial: true, worker: true });
+    const explicit = await unwrap(source, { materialIds: [7,9] });
+    compareCorners(source, worker);
+    assert.equal(worker.attributes.position.count, 6);
+    assert.deepEqual(worker.attributes.uv1.array, direct.attributes.uv1.array);
+    assert.deepEqual(worker.attributes.uv1.array, explicit.attributes.uv1.array);
+    assert.deepEqual(worker.index.array, direct.index.array);
+  }
+  plane.groups[0].materialIndex = 7;
+  const same = await unwrap(plane, { splitByMaterial: true });
+  assert.equal(same.attributes.position.count, 4);
+});
+
+function uvAt(mesh, channel, corner) {
+  const uv = mesh.getAttribute(channel);
+  const vertex = mesh.index.getX(corner);
+  return [uv.getX(vertex), uv.getY(vertex)];
+}
+
+test("pins and partial selections read the requested UV layer without detaching masks", async () => {
+  const source = new THREE.PlaneGeometry();
+  source.setAttribute("uv2", new THREE.Float32BufferAttribute([
+    0.05,0.2, 0.2,0.2, 0.05,0.05, 0.2,0.05,
+  ], 2));
+  const pinnedCorners = new Uint8Array([1,0,0, 0,0,0]);
+  const selectedFaces = new Uint8Array([0,1]);
+  for (const options of [{ pinnedCorners }, { selectedFaces }]) {
+    const settings = { ...options, sourceChannel: "uv2", lockRotation: true };
+    const direct = await unwrap(source, settings);
+    const threaded = await unwrap(source, { ...settings, worker: true });
+    compareCorners(source, threaded);
+    assert.deepEqual(threaded.index.array, direct.index.array);
+    assert.deepEqual(threaded.attributes.uv1.array, direct.attributes.uv1.array);
+    for (let corner = 0; corner < 3; corner++) {
+      assert.deepEqual(uvAt(threaded, "uv1", corner), uvAt(source, "uv2", corner));
+    }
+    assert.notDeepEqual(uvAt(threaded, "uv1", 5), uvAt(source, "uv2", 5));
+  }
+  const pinned = await pack(source, { sourceChannel: "uv2", pinnedCorners, worker: true });
+  const relaxed = await optimize(source, { sourceChannel: "uv2", pinnedCorners, worker: true });
+  const partial = await optimize(source, { sourceChannel: "uv2", selectedFaces });
+  for (const result of [pinned, relaxed, partial]) {
+    compareCorners(source, result);
+    assert.equal(result.attributes.position.count, source.attributes.position.count);
+    for (let corner = 0; corner < 6; corner++) {
+      assert.deepEqual(uvAt(result, "uv1", corner), uvAt(source, "uv2", corner));
+    }
+  }
+  assert.deepEqual([...pinnedCorners], [1,0,0, 0,0,0]);
+  assert.deepEqual([...selectedFaces], [0,1]);
+  assert.equal(source.hasAttribute("uv1"), false);
+});
+
+test("optimize keeps a material cut even when both endpoints touch unselected faces", async () => {
+  const strip = new THREE.PlaneGeometry(3, 1, 3, 1);
+  const selectedFaces = [0,0, 1,1, 0,0];
+  const materialIds = [0,0, 0,1, 0,0];
+  const result = await optimize(strip, { selectedFaces, materialIds });
+  assert.notEqual(result.index.getX(7), result.index.getX(9));
+  assert.notEqual(result.index.getX(8), result.index.getX(11));
+  for (let corner = 0; corner < strip.index.count; corner++) {
+    assert.deepEqual(uvAt(result, "uv1", corner), uvAt(strip, "uv", corner));
+  }
+});
+
+test("reject ambiguous UV edits and incomplete material groups", async () => {
+  const source = new THREE.PlaneGeometry();
+  await assert.rejects(unwrap(source, { overwrite: "false", channel: "uv" }), /overwrite/);
+  await assert.rejects(unwrap(source, { sourceChannel: "uv3", selectedFaces: [0,1] }), /sourceChannel/);
+  await assert.rejects(unwrap(source, { cornerUvs: new Float32Array(12), worker: true }), /sourceChannel/);
+  await assert.rejects(unwrap(source, { worker: true, selectedFaces: [2,1] }), /selectedFaces/);
+  await assert.rejects(unwrap(source, { splitByMaterial: true, materialIds: [0,1] }), /materialIds/);
+  source.addGroup(0, 2, 0);
+  await assert.rejects(unwrap(source, { splitByMaterial: true }), /whole triangles/);
+  source.groups[0].count = 3;
+  await assert.rejects(unwrap(source, { splitByMaterial: true }), /every triangle/);
+  source.addGroup(0, 6, 1);
+  await assert.rejects(unwrap(source, { splitByMaterial: true }), /overlapping/);
+  source.groups[1].materialIndex = -1;
+  await assert.rejects(unwrap(source, { splitByMaterial: true }), /materialIndex/);
+});

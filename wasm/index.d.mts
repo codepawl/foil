@@ -3,7 +3,14 @@ export interface Mesh {
   faces: Uint32Array | Uint16Array | readonly number[];
 }
 
-export interface PackSettings {
+export interface EditSettings {
+  pinnedCorners?: Uint8Array | readonly number[];
+  selectedFaces?: Uint8Array | readonly number[];
+  materialIds?: Uint32Array | Uint16Array | readonly number[];
+}
+
+export interface PackSettings extends EditSettings {
+  lockRotation?: boolean;
   marginPx?: number;
   resolution?: number;
 }
@@ -41,9 +48,9 @@ export interface UvResult {
 }
 
 export interface Foil {
-  unwrapAndPack(input: Mesh & UnwrapSettings): UvResult;
+  unwrapAndPack(input: Mesh & UnwrapSettings & { cornerUvs?: MeshWithUvs["cornerUvs"] }): UvResult;
   packUvs(input: MeshWithUvs & PackSettings): UvResult;
-  optimizeUvs(input: MeshWithUvs): UvResult;
+  optimizeUvs(input: MeshWithUvs & EditSettings): UvResult;
 }
 
 type WasmSource = Uint8Array | ArrayBuffer | WebAssembly.Module;

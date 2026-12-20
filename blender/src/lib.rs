@@ -1,6 +1,4 @@
-use foil_core::{
-    optimize_uvs, pack_uvs, unwrap_with_options, ArtistOptions, MeshInput, UnwrapConfig, UvOutput,
-};
+use foil_core::{edit_uvs, ArtistOptions, EditOptions, MeshInput, UnwrapConfig, UvOperation};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -9,7 +7,8 @@ type CornerUvs = Vec<[[f64; 2]; 3]>;
 #[pyfunction]
 #[pyo3(signature = (
     operation, positions, faces, polygon_ids, seams, corners, margin_px, resolution,
-    *, preset = "balanced", symmetry = "off", front = "auto"
+    *, preset = "balanced", symmetry = "off", front = "auto", pinned_corners = None,
+    selected_faces = None, materials = None, lock_rotation = false
 ))]
 fn process(
     py: Python<'_>,
@@ -24,6 +23,10 @@ fn process(
     preset: &str,
     symmetry: &str,
     front: &str,
+    pinned_corners: Option<Vec<u8>>,
+    selected_faces: Option<Vec<u8>>,
+    materials: Option<Vec<u32>>,
+    lock_rotation: bool,
 ) -> PyResult<(CornerUvs, usize)> {
     // Blender already distinguishes separate vertices that happen to coincide.
     let config = UnwrapConfig {
@@ -32,35 +35,29 @@ fn process(
         resolution,
         ..Default::default()
     };
+    let operation = match operation {
+        "unwrap" => UvOperation::Unwrap,
+        "pack" => UvOperation::Pack,
+        "optimize" => UvOperation::Optimize,
+        _ => return Err(PyValueError::new_err("Choose unwrap, pack or optimize")),
+    };
+    let input = MeshInput {
+        positions,
+        faces,
+        forced_seams: seams,
+        face_groups: polygon_ids,
+    };
+    let artist =
+        ArtistOptions::from_names(preset, symmetry, front).map_err(PyValueError::new_err)?;
+    let options = EditOptions {
+        corner_uvs: corners.as_flattened(),
+        pinned_corners: pinned_corners.as_deref().unwrap_or_default(),
+        selected_faces: selected_faces.as_deref().unwrap_or_default(),
+        materials: materials.as_deref().unwrap_or_default(),
+        lock_rotation,
+    };
     let (output, stats) = py
-        .detach(|| match operation {
-            "unwrap" => {
-                let mesh = MeshInput {
-                    positions,
-                    faces,
-                    forced_seams: seams,
-                    face_groups: polygon_ids,
-                };
-                let options = ArtistOptions::from_names(preset, symmetry, front)?;
-                unwrap_with_options(&mesh, &config, &options)
-            }
-            "pack" | "optimize" => {
-                let layout = UvOutput {
-                    positions,
-                    face_positions: faces,
-                    face_uvs: (0..corners.len())
-                        .map(|index| [3 * index, 3 * index + 1, 3 * index + 2])
-                        .collect(),
-                    uvs: corners.into_iter().flatten().collect(),
-                };
-                if operation == "pack" {
-                    pack_uvs(&layout, &config)
-                } else {
-                    optimize_uvs(&layout, &config)
-                }
-            }
-            _ => Err("Choose unwrap, pack or optimize".into()),
-        })
+        .detach(|| edit_uvs(&input, &config, &artist, operation, &options))
         .map_err(PyValueError::new_err)?;
     let triangles = output
         .face_uvs

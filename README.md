@@ -46,7 +46,8 @@ Build from source to use the artist controls. The 0.1.0 downloads use the origin
 Set `front` to the local direction facing the viewer. This makes cuts on that side more expensive.
 The default `auto` uses visibility and creases without favoring an axis. Mark seams yourself to require specific cuts.
 
-Set `symmetry` to the axis perpendicular to the mirror plane. The two halves get matching cuts and separate texture space.
+Set `symmetry` to the axis perpendicular to the mirror plane. The packer places each pair side by side with matching mirrored edges.
+Each side gets its own texture space. Keeping pairs together can leave more space unused.
 The plane runs through the center of the bounding box. Split polygons along that plane first.
 
 Matching halves need the same polygon outlines. Pass polygon IDs when the two sides use different quad diagonals.
@@ -60,6 +61,25 @@ const atlas = await unwrap(geometry, { preset: "fewer-islands", front: "-y", sym
 
 In Blender, press **F9** after **Unwrap with foil** to set **Preset**, **Front** and **Symmetry**.
 In Rust, pass `&ArtistOptions::from_names("fewer-islands", "x", "-y")?` as the third argument to `unwrap_with_options`.
+
+## Edit part of a UV map
+
+These controls require a source build. Choose the map you want to edit before you start.
+
+| Goal | [Blender](blender/README.md#edit-uvs-in-a-local-build) | [Three.js](wasm/README.md#edit-part-of-a-uv-map) |
+| --- | --- | --- |
+| Keep a copy | Choose **New map** and enter a name | Read `sourceChannel` and write a different `channel` |
+| Reuse a map | Choose **Update active** | Set `overwrite: true` to replace a channel in the returned geometry |
+| Keep the rest in place | Select faces in Edit Mode and choose **UV > foil** | Pass `selectedFaces` in triangle order |
+| Keep pins | Leave **Respect pins** on | Pass `pinnedCorners` in triangle corner order |
+| Keep island orientation during packing | Enable **Lock rotation** | Set `lockRotation: true` |
+| Cut along material slots | Enable **Material boundaries** | Set `splitByMaterial: true` or pass `materialIds` |
+
+Unwrap keeps the polygon containing a pin in place. Pack keeps its entire island within the selection fixed.
+Optimize keeps the pinned UV vertex fixed. When fixed faces leave too little room for packing, foil reports an error.
+
+In Rust, pass `EditOptions` and a `UvOperation` to [`edit_uvs`](crates/foil-core/src/edit.rs).
+The returned atlas contains every face. Statistics refer to the faces sent to the solver.
 
 ## Use Blender
 
@@ -118,7 +138,7 @@ The tool writes `out.obj` with packed texture coordinates.
 1. Add the target: `rustup target add wasm32-unknown-unknown`.
 2. Build the module: `cargo build --release -p foil-wasm --target wasm32-unknown-unknown`.
 3. Download the test meshes: `uv run python bench/fetch_benchmark.py`.
-4. Run `node --test wasm/test_wasm.mjs`. All seven tests should pass.
+4. Run `node --test wasm/test_wasm.mjs`.
 5. Run `npm --prefix wasm test` to install and check the package in a temporary project.
 
 The build writes `target/wasm32-unknown-unknown/release/foil_wasm.wasm`.
@@ -175,6 +195,16 @@ The new strip overlap check also changes the default layout on two meshes.
 [Per mesh results](results/artist_presets.csv) include one timing sample per run.
 We counted pairs of triangles with more than `1e-12` square UV units in common.
 The benchmark script below uses a pixel grid for overlap and reads rounded OBJ coordinates.
+
+### How much space does a rotation lock cost?
+
+With **Lock rotation** on, Balanced used 53.09% of the tile on average, down from 58.58%.
+The island count and area error stayed the same. [Compare the 12 layouts](results/rotation_lock.csv).
+With the new constraints off, all four presets reproduced the same atlas coordinates and indices as commit `8d39b12`.
+
+On a separate Suzanne with 12,500 polygons, we used Fewer Islands, front negative Y and symmetry X.
+Previously 12 of 21 pairs differed by more than five degrees after reflection. Now all 21 pairs match.
+The layout kept 42 islands and 4.675% area error. Tile use fell from 59.34% to 53.15%.
 
 ## Earlier results against xatlas
 
