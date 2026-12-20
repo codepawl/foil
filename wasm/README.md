@@ -20,6 +20,9 @@ Install `three` alongside this package for the adapter. TypeScript projects also
 - `pack` fits existing islands into one texture. It keeps their shapes.
 - `optimize` adjusts UVs inside each island. It keeps the boundary fixed.
 
+For unwrapping, use a margin of at least one pixel and a resolution of at least 64.
+Packing rounds the gutter to an even number of cells on a 1024 grid, between 2 and 16 cells.
+
 The adapter processes all triangles, including triangles outside the draw range. It copies vertex attributes, morph targets, material groups and the draw range. It splits vertices at new UV seams. It accepts indexed and nonindexed geometry with Float32 positions, including interleaved attributes. Convert half floats to Float32 before use. Instancing and indirect draws need a regular geometry first.
 
 Choose `uv`, `uv1`, `uv2` or `uv3` for either channel. If the output channel already exists, select another channel or set `overwrite: true`. Overwriting `uv` in the result can invalidate existing tangents. Recompute them before normal mapping.

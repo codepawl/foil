@@ -256,6 +256,8 @@ test("packUvs and optimizeUvs reject malformed buffers and recover after Rust er
     cornerUvs: [0, 0, 1, 0, 0, 1],
   };
   assert.throws(() => unwrapAndPack({ ...mesh, raysPerEdge: -1 }), /raysPerEdge/);
+  assert.throws(() => unwrapAndPack({ ...mesh, marginPx: 0 }), /marginPx/);
+  assert.throws(() => unwrapAndPack({ ...mesh, resolution: 32 }), /resolution/);
   assert.throws(() => unwrapAndPack({ ...mesh, sdLimit: NaN }), /sdLimit/);
   assert.throws(() => unwrapAndPack({ ...mesh, faceGroups: [1, 2] }), /faceGroups/);
   for (const operation of [packUvs, optimizeUvs]) {

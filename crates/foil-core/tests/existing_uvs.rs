@@ -123,3 +123,53 @@ fn malformed_atlases_fail_before_packing() {
     layout.face_uvs.pop();
     check(&layout);
 }
+
+#[test]
+fn subpixel_islands_have_a_separating_axis() {
+    let input = UvOutput {
+        positions: vec![
+            [0., 0., 0.],
+            [1., 0., 0.],
+            [0., 1., 0.],
+            [0., 0., 1.],
+            [1., 0., 1.],
+            [0., 1., 1.],
+        ],
+        face_positions: vec![[0, 1, 2], [3, 4, 5]],
+        uvs: vec![[0., 0.], [1., 0.], [1., 0.0005]].repeat(2),
+        face_uvs: vec![[0, 1, 2], [3, 4, 5]],
+    };
+    for fast_mode in [false, true] {
+        let config = UnwrapConfig {
+            fast_mode,
+            ..Default::default()
+        };
+        let (output, stats) = pack_uvs(&input, &config).unwrap();
+        assert_eq!(stats.chart_count, 2);
+        let triangles = output
+            .face_uvs
+            .iter()
+            .map(|face| face.map(|index| output.uvs[index]))
+            .collect::<Vec<_>>();
+        // Intersecting triangles overlap on every edge normal, even between texel centres.
+        let separated = triangles.iter().any(|triangle| {
+            (0..3).any(|index| {
+                let start = triangle[index];
+                let end = triangle[(index + 1) % 3];
+                let project = |point: [f64; 2]| {
+                    (end[0] - start[0]) * (point[1] - start[1])
+                        - (end[1] - start[1]) * (point[0] - start[0])
+                };
+                let first = triangles[0].map(project);
+                let second = triangles[1].map(project);
+                first
+                    .iter()
+                    .all(|left| second.iter().all(|right| left < right))
+                    || first
+                        .iter()
+                        .all(|left| second.iter().all(|right| left > right))
+            })
+        });
+        assert!(separated, "islands intersect: {triangles:?}");
+    }
+}

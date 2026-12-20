@@ -695,10 +695,6 @@ fn rotate_and_scale_uvs_into(
     (min_x, min_y, max_x, max_y)
 }
 
-/// How far outside a triangle (in barycentric units) a cell centre may sit and still count as
-/// covered. Keeps the mask conservative so neighbouring islands never share a texel.
-const COVERAGE_SLACK: f64 = 0.02 + 1e-9;
-
 /// Sets cells `first_cell..=last_cell` in a row of 64-bit words.
 #[inline]
 fn fill_row_span(row_words: &mut [u64], first_cell: usize, last_cell: usize) {
@@ -749,61 +745,35 @@ fn rasterize_island_bitset(
             (rotated_uvs[face[2]][1] - min_y) * scale + pad,
         ];
 
-        for point in [p0, p1, p2] {
-            let vert_x = (point[0].floor().max(0.0) as usize).min(width_cells - 1);
-            let vert_y = (point[1].floor().max(0.0) as usize).min(height_cells - 1);
-            words[vert_y * word_stride + (vert_x >> 6)] |= 1u64 << (vert_x & 63);
-        }
-
-        let bx0 = p0[0].min(p1[0]).min(p2[0]).floor().max(0.0) as usize;
-        let bx1 = (p0[0].max(p1[0]).max(p2[0]).ceil() as usize + 1).min(width_cells - 1);
-        let by0 = p0[1].min(p1[1]).min(p2[1]).floor().max(0.0) as usize;
-        let by1 = (p0[1].max(p1[1]).max(p2[1]).ceil() as usize + 1).min(height_cells - 1);
-
-        let area2 = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]);
-        if area2.abs() <= 1e-10 {
-            continue;
-        }
-        let inv_a2 = 1.0 / area2;
-        let dw0_dx = (p1[1] - p2[1]) * inv_a2;
-        let dw1_dx = (p2[1] - p0[1]) * inv_a2;
-        let dw0_dy = (p2[0] - p1[0]) * inv_a2;
-        let dw1_dy = (p0[0] - p2[0]) * inv_a2;
-
-        let x_start_center = bx0 as f64 + 0.5;
-        let y_start_center = by0 as f64 + 0.5;
-        let mut row_w0 =
-            ((p1[0] - x_start_center) * (p2[1] - y_start_center) - (p2[0] - x_start_center) * (p1[1] - y_start_center)) * inv_a2;
-        let mut row_w1 =
-            ((p2[0] - x_start_center) * (p0[1] - y_start_center) - (p0[0] - x_start_center) * (p2[1] - y_start_center)) * inv_a2;
-
-        // Each barycentric weight is linear along a row, so the cells that pass the coverage test
-        // form one span. Solve for its ends instead of testing every cell of the bounding box.
-        let last_step = (bx1 - bx0) as f64;
-        let dw2_dx = -(dw0_dx + dw1_dx);
-        for cell_y in by0..=by1 {
-            let row_w2 = 1.0 - row_w0 - row_w1;
-            let mut span_low = 0.0f64;
-            let mut span_high = last_step;
-            for (row_weight, weight_step) in [(row_w0, dw0_dx), (row_w1, dw1_dx), (row_w2, dw2_dx)] {
-                let slack = row_weight + COVERAGE_SLACK;
-                if weight_step > 0.0 {
-                    span_low = span_low.max(-slack / weight_step);
-                } else if weight_step < 0.0 {
-                    span_high = span_high.min(-slack / weight_step);
-                } else if slack < 0.0 {
-                    span_high = -1.0;
+        // Intersect each edge with every horizontal strip it touches. Its two
+        // clipped endpoints bound the covered columns even for subpixel slivers.
+        let first_row = p0[1].min(p1[1]).min(p2[1]).floor() as usize;
+        let last_row = (p0[1].max(p1[1]).max(p2[1]).floor() as usize).min(height_cells - 1);
+        let edges = [(p0, p1), (p1, p2), (p2, p0)].map(|(start, end)| {
+            let (low, high) = if start[1] <= end[1] { (start, end) } else { (end, start) };
+            let height = high[1] - low[1];
+            let slope = if height > 0.0 { (high[0] - low[0]) / height } else { 0.0 };
+            (low, high, slope)
+        });
+        for row in first_row..=last_row {
+            let bottom = row as f64;
+            let top = bottom + 1.0;
+            let mut left = f64::INFINITY;
+            let mut right = f64::NEG_INFINITY;
+            for (low, high, slope) in edges {
+                if high[1] < bottom || low[1] > top {
+                    continue;
                 }
+                let start = if low[1] >= bottom { low[0] } else { low[0] + (bottom - low[1]) * slope };
+                let end = if high[1] <= top { high[0] } else { low[0] + (top - low[1]) * slope };
+                left = left.min(start.min(end));
+                right = right.max(start.max(end));
             }
-            if span_low <= span_high {
-                let first_cell = bx0 + span_low.ceil() as usize;
-                let last_cell = bx0 + span_high.floor() as usize;
-                if first_cell <= last_cell {
-                    fill_row_span(&mut words[cell_y * word_stride..], first_cell, last_cell);
-                }
+            if left <= right {
+                let first = (left.floor() as usize).min(width_cells - 1);
+                let last = (right.floor() as usize).min(width_cells - 1);
+                fill_row_span(&mut words[row * word_stride..], first, last);
             }
-            row_w0 += dw0_dy;
-            row_w1 += dw1_dy;
         }
     }
 

@@ -109,6 +109,10 @@ function bindFoilInstance(instance) {
   }) {
     const [coordinates, indices] = geometryArrays(positions, faces);
     checkPacking(marginPx, resolution);
+    // The legacy unwrap ABI uses zero and small resolutions as default sentinels.
+    if (marginPx === 0 || resolution < 64) {
+      throw new RangeError("For unwrapAndPack, pass marginPx of at least 1 and resolution of at least 64");
+    }
     if (!Number.isInteger(raysPerEdge) || raysPerEdge < 0 || raysPerEdge > 65535) {
       throw new RangeError("Pass an integer from 0 to 65535 for raysPerEdge");
     }
