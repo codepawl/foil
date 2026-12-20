@@ -1,0 +1,62 @@
+{
+  "name": "@codepawl/foil",
+  "version": "0.1.0",
+  "description": "Unwrap, pack and optimize UVs in WebAssembly with an optional Three.js adapter",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codepawl/foil.git",
+    "directory": "wasm"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "prepack": "node prepack.mjs",
+    "test": "node test_package.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./index.d.mts",
+      "import": "./index.mjs"
+    },
+    "./three": {
+      "types": "./three.d.mts",
+      "import": "./three.mjs"
+    },
+    "./foil.wasm": "./foil.wasm"
+  },
+  "imports": {
+    "#platform": {
+      "node": "./node.mjs",
+      "default": "./browser.mjs"
+    },
+    "#worker": {
+      "node": "./node-worker.mjs",
+      "default": "./browser-worker.mjs"
+    }
+  },
+  "files": [
+    "index.mjs",
+    "index.d.mts",
+    "three.mjs",
+    "three.d.mts",
+    "foil.mjs",
+    "foil.wasm",
+    "worker.mjs",
+    "node.mjs",
+    "browser.mjs",
+    "LICENSE",
+    "node-worker.mjs",
+    "browser-worker.mjs"
+  ],
+  "peerDependencies": {
+    "three": ">=0.180.0 <1"
+  },
+  "peerDependenciesMeta": {
+    "three": {
+      "optional": true
+    }
+  }
+}
