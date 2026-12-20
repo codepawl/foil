@@ -287,6 +287,7 @@ def evaluate_uv(mesh_name: str, input_obj: Path, uv_obj: Path, runtime_ms: float
             "flipped_tris": len(faces_v),
             "flipped_pct": 100.0,
             "overlap_pct": 100.0,
+            "area_distortion_pct": 200.0,
             "sym_dirichlet_mean": 1e4,
             "sym_dirichlet_p95": 1e4,
             "angle_dist_mean": 1e4,
@@ -347,6 +348,13 @@ def evaluate_uv(mesh_name: str, input_obj: Path, uv_obj: Path, runtime_ms: float
     flipped_pct = 100.0 * flipped_tris / float(valid_count)
 
     total_2d_area = float(np.sum(np.abs(signed_area_2d[valid_3d])))
+    # Compare each triangle's share of the atlas to its share of the surface.
+    # The maximum L1 distance between two distributions is 2.
+    area_distortion_pct = 200.0
+    if total_3d_area > 0.0 and total_2d_area > 0.0:
+        uv_share = np.abs(signed_area_2d[valid_3d]) / total_2d_area
+        surface_share = area_3d[valid_3d] / total_3d_area
+        area_distortion_pct = 100.0 * float(np.sum(np.abs(uv_share - surface_share)))
     pack_efficiency = total_2d_area if in_bounds else 0.0
 
     # Global scale normalization so Symmetric Dirichlet & conformal ratio are scale-invariant
@@ -442,6 +450,7 @@ def evaluate_uv(mesh_name: str, input_obj: Path, uv_obj: Path, runtime_ms: float
         "flipped_tris": flipped_tris,
         "flipped_pct": flipped_pct,
         "overlap_pct": overlap_pct,
+        "area_distortion_pct": area_distortion_pct,
         "sym_dirichlet_mean": sym_dirichlet_mean,
         "sym_dirichlet_p95": sym_dirichlet_p95,
         "angle_dist_mean": angle_dist_mean,

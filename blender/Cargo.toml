@@ -1,0 +1,16 @@
+[workspace]
+
+[package]
+name = "foil-blender"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+name = "foil_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+foil-core = { path = "../crates/foil-core" }
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py311", "generate-import-lib"] }

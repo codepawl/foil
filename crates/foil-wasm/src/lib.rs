@@ -1,7 +1,9 @@
 use std::alloc::{alloc, dealloc, Layout};
 use std::slice;
 
-use foil_core::{unwrap_and_pack, MeshInput, UnwrapConfig};
+use foil_core::{
+    optimize_uvs, pack_uvs, unwrap_and_pack, MeshInput, UnwrapConfig, UnwrapStats, UvOutput,
+};
 
 const HEADER_BYTES: usize = 20;
 
@@ -42,27 +44,20 @@ fn write_error_buffer(message: &str) -> *mut u8 {
     output_pointer
 }
 
-fn unwrap_pack_inner(
+fn read_geometry(
     positions_pointer: *const f32,
     vertex_count: usize,
     faces_pointer: *const u32,
     face_count: usize,
-    forced_seams_pointer: *const u32,
-    forced_seam_count: usize,
-    face_groups_pointer: *const u32,
-    face_group_count: usize,
-    margin_px: u32,
-    resolution: u32,
-    sd_limit: f32,
-    rays_per_edge: u32,
-    fast_mode: u32,
-) -> *mut u8 {
+) -> Result<(Vec<[f64; 3]>, Vec<[usize; 3]>), String> {
     if positions_pointer.is_null()
         || faces_pointer.is_null()
         || vertex_count == 0
         || face_count == 0
+        || vertex_count > isize::MAX as usize / 12
+        || face_count > isize::MAX as usize / 12
     {
-        return write_error_buffer("Empty or null input mesh buffers");
+        return Err("Pass nonempty position and face buffers within the WASM memory limit".into());
     }
 
     let raw_positions = unsafe { slice::from_raw_parts(positions_pointer, vertex_count * 3) };
@@ -85,16 +80,41 @@ fn unwrap_pack_inner(
         let vertex_b = raw_faces[base + 1] as usize;
         let vertex_c = raw_faces[base + 2] as usize;
         if vertex_a >= vertex_count || vertex_b >= vertex_count || vertex_c >= vertex_count {
-            return write_error_buffer(&format!(
+            return Err(format!(
                 "Face {face_index} references a vertex outside 0..{vertex_count}"
             ));
         }
         faces.push([vertex_a, vertex_b, vertex_c]);
     }
 
+    Ok((positions, faces))
+}
+
+fn unwrap_pack_inner(
+    positions_pointer: *const f32,
+    vertex_count: usize,
+    faces_pointer: *const u32,
+    face_count: usize,
+    forced_seams_pointer: *const u32,
+    forced_seam_count: usize,
+    face_groups_pointer: *const u32,
+    face_group_count: usize,
+    margin_px: u32,
+    resolution: u32,
+    sd_limit: f32,
+    rays_per_edge: u32,
+    fast_mode: u32,
+) -> *mut u8 {
+    let (positions, faces) =
+        match read_geometry(positions_pointer, vertex_count, faces_pointer, face_count) {
+            Ok(geometry) => geometry,
+            Err(message) => return write_error_buffer(&message),
+        };
+
     let mut forced_seams = Vec::with_capacity(forced_seam_count);
     if forced_seam_count > 0 && !forced_seams_pointer.is_null() {
-        let raw_seams = unsafe { slice::from_raw_parts(forced_seams_pointer, forced_seam_count * 2) };
+        let raw_seams =
+            unsafe { slice::from_raw_parts(forced_seams_pointer, forced_seam_count * 2) };
         for seam_index in 0..forced_seam_count {
             let base = seam_index * 2;
             let vertex_a = raw_seams[base] as usize;
@@ -136,7 +156,11 @@ fn unwrap_pack_inner(
     }
     config.fast_mode = fast_mode != 0;
 
-    let (uv_output, stats) = match unwrap_and_pack(&input, &config) {
+    write_result(unwrap_and_pack(&input, &config))
+}
+
+fn write_result(result: Result<(UvOutput, UnwrapStats), String>) -> *mut u8 {
+    let (uv_output, stats) = match result {
         Ok(outcome) => outcome,
         Err(error_message) => return write_error_buffer(&error_message),
     };
@@ -237,5 +261,99 @@ pub extern "C" fn unwrap_pack_v2_f32(
         sd_limit,
         rays_per_edge,
         fast_mode,
+    )
+}
+
+fn process_existing_uvs(
+    positions_pointer: *const f32,
+    vertex_count: usize,
+    faces_pointer: *const u32,
+    face_count: usize,
+    corner_uvs_pointer: *const f32,
+    corner_count: usize,
+    margin_px: u32,
+    resolution: u32,
+    operation: fn(&UvOutput, &UnwrapConfig) -> Result<(UvOutput, UnwrapStats), String>,
+) -> *mut u8 {
+    if corner_uvs_pointer.is_null()
+        || face_count.checked_mul(3) != Some(corner_count)
+        || corner_count > isize::MAX as usize / 8
+    {
+        return write_error_buffer("Pass one UV pair per triangle corner");
+    }
+    let (positions, faces) =
+        match read_geometry(positions_pointer, vertex_count, faces_pointer, face_count) {
+            Ok(geometry) => geometry,
+            Err(message) => return write_error_buffer(&message),
+        };
+
+    let raw_uvs = unsafe { slice::from_raw_parts(corner_uvs_pointer, corner_count * 2) };
+    let uvs = raw_uvs
+        .chunks_exact(2)
+        .map(|pair| [pair[0] as f64, pair[1] as f64])
+        .collect();
+    let face_uvs = (0..corner_count)
+        .step_by(3)
+        .map(|first| [first, first + 1, first + 2])
+        .collect();
+    let input = UvOutput {
+        positions,
+        face_positions: faces,
+        uvs,
+        face_uvs,
+    };
+    let config = UnwrapConfig {
+        margin_px: margin_px as usize,
+        resolution: resolution as usize,
+        ..UnwrapConfig::default()
+    };
+    write_result(operation(&input, &config))
+}
+
+#[no_mangle]
+pub extern "C" fn pack_uvs_f32(
+    positions_pointer: *const f32,
+    vertex_count: usize,
+    faces_pointer: *const u32,
+    face_count: usize,
+    corner_uvs_pointer: *const f32,
+    corner_count: usize,
+    margin_px: u32,
+    resolution: u32,
+) -> *mut u8 {
+    process_existing_uvs(
+        positions_pointer,
+        vertex_count,
+        faces_pointer,
+        face_count,
+        corner_uvs_pointer,
+        corner_count,
+        margin_px,
+        resolution,
+        pack_uvs,
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn optimize_uvs_f32(
+    positions_pointer: *const f32,
+    vertex_count: usize,
+    faces_pointer: *const u32,
+    face_count: usize,
+    corner_uvs_pointer: *const f32,
+    corner_count: usize,
+    margin_px: u32,
+    resolution: u32,
+) -> *mut u8 {
+    process_existing_uvs(
+        positions_pointer,
+        vertex_count,
+        faces_pointer,
+        face_count,
+        corner_uvs_pointer,
+        corner_count,
+        margin_px,
+        resolution,
+        optimize_uvs,
     )
 }

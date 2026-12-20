@@ -121,6 +121,7 @@ def main() -> None:
             f"vis={metrics['vis_weighted_seam']:>5.3f} "
             f"crease={metrics['crease_aligned_pct']:>5.1f}% "
             f"SD={metrics['sym_dirichlet_mean']:>5.3f} "
+            f"areaErr={metrics['area_distortion_pct']:.2f}% "
             f"pack={metrics['pack_efficiency']*100:>5.1f}% "
             f"ovlp={metrics['overlap_pct']:>4.2f}% "
             f"flip={metrics['flipped_tris']:>3} "
@@ -141,6 +142,7 @@ def main() -> None:
             "sym_dirichlet_p95": float(np.mean([r["sym_dirichlet_p95"] for r in rows])),
             "texel_density_cv": float(np.mean([r["texel_density_cv"] for r in rows])),
             "pack_efficiency": float(np.mean([r["pack_efficiency"] for r in rows])),
+            "area_distortion_pct": float(np.mean([r["area_distortion_pct"] for r in rows])),
             "overlap_pct": float(np.mean([r["overlap_pct"] for r in rows])),
             "flipped_tris": float(np.sum([r["flipped_tris"] for r in rows])),
             "runtime_ms": float(np.mean([r["runtime_ms"] for r in rows])),
@@ -153,6 +155,7 @@ def main() -> None:
         f"charts={mean_metrics['chart_count']:.2f} | seamL={mean_metrics['seam_length_norm']:.3f} | "
         f"visSeam={mean_metrics['vis_weighted_seam']:.3f} | crease={mean_metrics['crease_aligned_pct']:.1f}% | "
         f"SD={mean_metrics['sym_dirichlet_mean']:.3f} (p95={mean_metrics['sym_dirichlet_p95']:.3f}) | "
+        f"areaErr={mean_metrics['area_distortion_pct']:.2f}% | "
         f"pack={mean_metrics['pack_efficiency']*100:.1f}% | ovlp={mean_metrics['overlap_pct']:.2f}% | "
         f"totalFlips={int(mean_metrics['flipped_tris'])} | time={mean_metrics['runtime_ms']:.1f}ms"
     )

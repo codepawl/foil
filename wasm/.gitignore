@@ -1,0 +1,5 @@
+.package/
+*.tgz
+foil.wasm
+LICENSE
+node_modules/
