@@ -1,14 +1,14 @@
 [workspace]
 
 [package]
-name = "foil-blender"
+name = "codepawl-foil-native"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
 publish = false
 
 [lib]
-name = "foil_native"
+name = "codepawl_foil_native"
 crate-type = ["cdylib"]
 
 [dependencies]

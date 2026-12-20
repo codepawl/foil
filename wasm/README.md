@@ -8,7 +8,7 @@ The package includes WebAssembly and TypeScript declarations. You do not need a 
 For Three.js projects, install both packages. The adapter supports Three.js versions from `0.180.0` up to, but excluding, `1.0.0`.
 
 ```sh
-npm install https://github.com/codepawl/foil/releases/download/v0.1.0/codepawlhq-foil-0.1.0.tgz three
+npm install @codepawlhq/foil three
 ```
 
 For TypeScript, install the matching version of `@types/three` as a development dependency.

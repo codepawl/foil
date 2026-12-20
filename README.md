@@ -46,10 +46,10 @@ To work on an existing map, select it there first. [Pack or optimize it](blender
 
 ## Use Three.js
 
-Install the release archive and Three.js in your project. The package includes the WebAssembly module and TypeScript declarations.
+Install [foil](https://www.npmjs.com/package/@codepawlhq/foil) and Three.js in your project. The package includes WebAssembly and TypeScript declarations.
 
 ```sh
-npm install https://github.com/codepawl/foil/releases/download/v0.1.0/codepawlhq-foil-0.1.0.tgz three
+npm install @codepawlhq/foil three
 ```
 
 Run this example in an ES module to add a second UV map to a cube.
@@ -185,4 +185,5 @@ each triangle's share of UV area and its share of surface area. A uniform scale 
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+The Rust libraries, CLI and npm package use the [MIT license](LICENSE).
+The [Blender add-on](blender/extension/) uses [GPL version 3 or later](blender/extension/COPYING).

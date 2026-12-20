@@ -1,9 +1,12 @@
+# SPDX-FileCopyrightText: 2026 CodePawl
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 from math import isfinite
 
 import bpy
 from bpy.props import IntProperty
 
-from . import foil_native
+import codepawl_foil_native
 
 
 def _corners(mesh, operation, margin, resolution):
@@ -22,7 +25,7 @@ def _corners(mesh, operation, margin, resolution):
             [tuple(original.uv[loop].vector) for loop in triangle.loops]
             for triangle in triangles
         ]
-    result, charts = foil_native.process(
+    result, charts = codepawl_foil_native.process(
         operation,
         [tuple(vertex.co) for vertex in mesh.vertices],
         [tuple(triangle.vertices) for triangle in triangles],

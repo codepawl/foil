@@ -57,8 +57,14 @@ The extension processes the entire base mesh in object space. Apply any modifier
 
 Use Rust with Cargo and Python 3.11 or newer. Build on the target platform with a native Python interpreter and Rust toolchain.
 
-1. From the repository root, run `uv run --no-project python blender/build.py`.
+1. From the repository root, run `uv run --no-project --with maturin==1.16.0 python blender/build.py`.
 2. Look for the ZIP under `blender/target/`. Its name includes the version and platform.
 3. Run `uv run --no-project python blender/smoke.py --blender /path/to/blender`.
 
 The check validates the ZIP and installs it into a temporary Blender profile. It exercises all three operations and checks that invalid inputs leave existing maps intact. Blender prints the expected errors for missing or degenerate UVs. The last check prints `foil Blender extension checks passed`.
+
+## Source and licenses
+
+The Python add-on uses [GPL version 3 or later](extension/COPYING). The native library uses the [MIT license](../LICENSE).
+The ZIP includes a Python wheel and its Rust source. It runs offline without a separate Python installation.
+To rebuild the wheel, extract the ZIP and run `maturin build --locked --release` in `source/blender` with maturin 1.16.0.
