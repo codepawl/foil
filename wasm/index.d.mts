@@ -9,6 +9,9 @@ export interface PackSettings {
 }
 
 export interface UnwrapSettings extends PackSettings {
+  preset?: "balanced" | "fewer-islands" | "low-stretch" | "compact";
+  symmetry?: "off" | "x" | "y" | "z";
+  front?: "auto" | "x" | "-x" | "y" | "-y" | "z" | "-z";
   forcedSeams?: Uint32Array | readonly number[] | null;
   faceGroups?: Uint32Array | readonly number[] | null;
   sdLimit?: number;

@@ -1,5 +1,16 @@
 const HEADER_BYTES = 20;
 
+// The indices match unwrap_pack_v3_f32. The first item keeps the v2 behavior.
+const PRESETS = ["balanced", "fewer-islands", "low-stretch", "compact"];
+const SYMMETRY_AXES = ["off", "x", "y", "z"];
+const FRONT_DIRECTIONS = ["auto", "x", "-x", "y", "-y", "z", "-z"];
+
+function optionIndex(name, choices, value) {
+  const index = choices.indexOf(value);
+  if (index < 0) throw new RangeError(`Choose a value for ${name} from ${choices.join(", ")}`);
+  return index;
+}
+
 function indexArray(values, name) {
   if (values instanceof Uint32Array) return values;
   for (const value of values) {
@@ -106,6 +117,9 @@ function bindFoilInstance(instance) {
     sdLimit = 4.2,
     raysPerEdge = 0,
     fast = false,
+    preset = "balanced",
+    symmetry = "off",
+    front = "auto",
   }) {
     const [coordinates, indices] = geometryArrays(positions, faces);
     checkPacking(marginPx, resolution);
@@ -127,8 +141,18 @@ function bindFoilInstance(instance) {
     if (groups && groups.length !== indices.length / 3) {
       throw new Error("Pass one faceGroups entry per triangle");
     }
+    const artistOptions = [
+      optionIndex("preset", PRESETS, preset),
+      optionIndex("symmetry", SYMMETRY_AXES, symmetry),
+      optionIndex("front", FRONT_DIRECTIONS, front),
+    ];
+    const useArtistOptions = artistOptions.some(index => index !== 0);
+    const operation = useArtistOptions ? exports.unwrap_pack_v3_f32 : exports.unwrap_pack_v2_f32;
+    if (!operation) {
+      throw new Error("Load a foil WASM build that supports preset, symmetry and front");
+    }
     return invoke((copyInput) =>
-      exports.unwrap_pack_v2_f32(
+      operation(
         copyInput(coordinates),
         coordinates.length / 3,
         copyInput(indices),
@@ -142,6 +166,7 @@ function bindFoilInstance(instance) {
         sdLimit,
         raysPerEdge >>> 0,
         fast ? 1 : 0,
+        ...(useArtistOptions ? artistOptions : []),
       ),
     );
   }

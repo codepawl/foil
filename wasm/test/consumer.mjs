@@ -50,6 +50,22 @@ test("unwrap splits a forced seam, keeps attributes and transfers no source buff
   assert.deepEqual(threaded.index.array, direct.index.array);
 });
 
+test("direct and worker unwrap both apply symmetry and validate artist settings", async () => {
+  const source = new THREE.BufferGeometry();
+  source.setAttribute("position", new THREE.Float32BufferAttribute([
+    -1,0,0, 0,-1,0, 0,1,0, 1,0,0,
+  ], 3));
+  source.setIndex([0,1,2, 3,2,1]);
+  const options = { preset: "fewer-islands", symmetry: "x", front: "z" };
+  const direct = await unwrap(source, options);
+  const threaded = await unwrap(source, { ...options, worker: true });
+  assert.equal(direct.attributes.position.count, 6);
+  compareCorners(source, threaded);
+  assert.deepEqual(threaded.attributes.uv1.array, direct.attributes.uv1.array);
+  assert.deepEqual(threaded.index.array, direct.index.array);
+  await assert.rejects(unwrap(source, { worker: true, preset: "unknown" }), /preset/);
+});
+
 test("unwrap preserves material groups on indexed and nonindexed meshes", async () => {
   const box = new THREE.BoxGeometry();
   for (const source of [box, box.toNonIndexed()]) {

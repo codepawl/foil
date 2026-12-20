@@ -2,7 +2,8 @@ use std::alloc::{alloc, dealloc, Layout};
 use std::slice;
 
 use foil_core::{
-    optimize_uvs, pack_uvs, unwrap_and_pack, MeshInput, UnwrapConfig, UnwrapStats, UvOutput,
+    optimize_uvs, pack_uvs, unwrap_with_options, ArtistOptions, MeshInput, UnwrapConfig,
+    UnwrapStats, UvOutput,
 };
 
 const HEADER_BYTES: usize = 20;
@@ -90,7 +91,8 @@ fn read_geometry(
     Ok((positions, faces))
 }
 
-fn unwrap_pack_inner(
+#[no_mangle]
+pub extern "C" fn unwrap_pack_v3_f32(
     positions_pointer: *const f32,
     vertex_count: usize,
     faces_pointer: *const u32,
@@ -104,7 +106,22 @@ fn unwrap_pack_inner(
     sd_limit: f32,
     rays_per_edge: u32,
     fast_mode: u32,
+    preset: u32,
+    symmetry: u32,
+    front: u32,
 ) -> *mut u8 {
+    // Numeric IDs are part of the WASM ABI. Keep the order in sync with wasm/foil.mjs.
+    let (Some(&preset), Some(&symmetry), Some(&front)) = (
+        ["balanced", "fewer-islands", "low-stretch", "compact"].get(preset as usize),
+        ["off", "x", "y", "z"].get(symmetry as usize),
+        ["auto", "x", "-x", "y", "-y", "z", "-z"].get(front as usize),
+    ) else {
+        return write_error_buffer("Pass a valid preset, symmetry axis and front direction");
+    };
+    let options = match ArtistOptions::from_names(preset, symmetry, front) {
+        Ok(options) => options,
+        Err(message) => return write_error_buffer(&message),
+    };
     let (positions, faces) =
         match read_geometry(positions_pointer, vertex_count, faces_pointer, face_count) {
             Ok(geometry) => geometry,
@@ -156,7 +173,7 @@ fn unwrap_pack_inner(
     }
     config.fast_mode = fast_mode != 0;
 
-    write_result(unwrap_and_pack(&input, &config))
+    write_result(unwrap_with_options(&input, &config, &options))
 }
 
 fn write_result(result: Result<(UvOutput, UnwrapStats), String>) -> *mut u8 {
@@ -214,7 +231,7 @@ pub extern "C" fn unwrap_pack_f32(
     resolution: u32,
     sd_limit: f32,
 ) -> *mut u8 {
-    unwrap_pack_inner(
+    unwrap_pack_v2_f32(
         positions_pointer,
         vertex_count,
         faces_pointer,
@@ -247,7 +264,7 @@ pub extern "C" fn unwrap_pack_v2_f32(
     rays_per_edge: u32,
     fast_mode: u32,
 ) -> *mut u8 {
-    unwrap_pack_inner(
+    unwrap_pack_v3_f32(
         positions_pointer,
         vertex_count,
         faces_pointer,
@@ -261,6 +278,9 @@ pub extern "C" fn unwrap_pack_v2_f32(
         sd_limit,
         rays_per_edge,
         fast_mode,
+        0,
+        0,
+        0,
     )
 }
 
