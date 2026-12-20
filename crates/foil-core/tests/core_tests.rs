@@ -605,3 +605,19 @@ fn stacked_copies_of_one_face_unwrap_without_pairing() {
     assert_eq!(stats.chart_count, copy_count);
     assert_eq!(uv_output.face_uvs.len(), copy_count);
 }
+
+#[test]
+fn front_on_the_mirror_axis_protects_both_sides() {
+    use foil_core::{unwrap_with_options, ArtistOptions};
+    let mut mesh = torus_mesh(32, 16);
+    mesh.face_groups = (0..mesh.faces.len()).map(|i| (i / 2) as u32).collect();
+    let run = |front| {
+        let options = ArtistOptions::from_names("fewer-islands", "x", front).unwrap();
+        unwrap_with_options(&mesh, &UnwrapConfig::default(), &options).unwrap()
+    };
+    let (positive, stats) = run("x");
+    let (negative, _) = run("-x");
+    assert!(positive.face_uvs == negative.face_uvs);
+    assert!(positive.uvs == negative.uvs);
+    assert_eq!(stats.edge_count, 32 * 16 * 3);
+}

@@ -290,11 +290,19 @@ pub fn unwrap_with_options(
     let mut visibility_ms = 0.0;
     let mut segment_ms = 0.0;
     let mut parameterize_ms = 0.0;
-    let mut edge_count = 0;
+    // The solver only sees one half under symmetry. Report the original
+    // topology, including shared center edges and split non-manifold edges.
+    let mut edge_count = if options.symmetry.is_some() {
+        mesh::PreparedMesh::from_input(&pipeline_input).edges.len()
+    } else {
+        0
+    };
     let balance = !config.fast_mode && options.preset != UnwrapPreset::LowStretch;
     let mut solve = |source: &MeshInput| {
         let prepared = mesh::PreparedMesh::from_input(source);
-        edge_count = prepared.edges.len();
+        if options.symmetry.is_none() {
+            edge_count = prepared.edges.len();
+        }
         prep_ms = timer.elapsed_ms_and_reset();
 
         let effective_rays = if config.fast_mode {
@@ -304,7 +312,12 @@ pub fn unwrap_with_options(
         };
         let mut cut_costs = visibility::estimate_cut_costs(&prepared, effective_rays);
         if let Some(front) = options.front {
-            artist::protect_front(&prepared, &mut cut_costs, front);
+            // Symmetry solves the negative half and copies its cuts to the positive half.
+            let view = match front {
+                Front::Positive(axis) if Some(axis) == options.symmetry => Front::Negative(axis),
+                _ => front,
+            };
+            artist::protect_front(&prepared, &mut cut_costs, view);
         }
         visibility_ms = timer.elapsed_ms_and_reset();
 
