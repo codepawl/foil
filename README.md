@@ -138,7 +138,7 @@ The tool writes `out.obj` with packed texture coordinates.
 1. Add the target: `rustup target add wasm32-unknown-unknown`.
 2. Build the module: `cargo build --release -p foil-wasm --target wasm32-unknown-unknown`.
 3. Download the test meshes: `uv run python bench/fetch_benchmark.py`.
-4. Run `node --test wasm/test_wasm.mjs` and `npm --prefix wasm test`.
+4. Run `node --test wasm/test_wasm.mjs`.
 5. Run `npm --prefix wasm test` to install and check the package in a temporary project.
 
 The build writes `target/wasm32-unknown-unknown/release/foil_wasm.wasm`.
@@ -195,6 +195,16 @@ The new strip overlap check also changes the default layout on two meshes.
 [Per mesh results](results/artist_presets.csv) include one timing sample per run.
 We counted pairs of triangles with more than `1e-12` square UV units in common.
 The benchmark script below uses a pixel grid for overlap and reads rounded OBJ coordinates.
+
+### How much space does a rotation lock cost?
+
+With **Lock rotation** on, Balanced used 53.09% of the tile on average, down from 58.58%.
+The island count and area error stayed the same. [Compare the 12 layouts](results/rotation_lock.csv).
+With the new constraints off, all four presets reproduced the same atlas coordinates and indices as commit `8d39b12`.
+
+On a separate Suzanne with 12,500 polygons, we used Fewer Islands, front negative Y and symmetry X.
+Previously 12 of 21 pairs differed by more than five degrees after reflection. Now all 21 pairs match.
+The layout kept 42 islands and 4.675% area error. Tile use fell from 59.34% to 53.15%.
 
 ## Earlier results against xatlas
 
