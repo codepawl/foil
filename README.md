@@ -2,7 +2,7 @@
 
 `foil` unwraps a 3D mesh into a UV atlas. You give it triangles. It chooses the seams, flattens each piece and packs the pieces into one square texture.
 
-`foil` is written in Rust. It runs as a library, a command line tool and a WebAssembly module with no JavaScript dependencies. [CodePawl](https://codepawl.com) makes it.
+`foil` runs in Blender, Three.js, Rust and the command line. The WebAssembly core has no JavaScript dependencies. [CodePawl](https://codepawl.com) makes it.
 
 ![Seams and UV layout on the spot mesh, xatlas against foil](docs/qa/spot_compare.png)
 
@@ -17,6 +17,39 @@
 - It joins vertices that sit at exactly the same place. A mesh that an exporter split at each face still unwraps into whole islands.
 
 On the 12 test meshes, no triangle flips and each island stays inside the `0` to `1` square.
+
+## Choose an operation
+
+| Operation | Rust | Typed arrays | Three.js |
+| --- | --- | --- | --- |
+| Create a packed atlas | `unwrap_and_pack` | `unwrapAndPack` | `unwrap` |
+| Resize and place existing islands together | `pack_uvs` | `packUvs` | `pack` |
+| Reduce area distortion inside existing outlines | `optimize_uvs` | `optimizeUvs` | `optimize` |
+
+Packing and optimization use existing UVs. Two faces share an island across an edge when both endpoint UVs match exactly.
+Packing preserves relative sizes and shapes. It does not repair overlaps inside a single island.
+Optimization keeps island boundaries and tile offsets fixed. Both operations reject UV triangles with zero area.
+
+## Use Blender
+
+1. [Build or install the extension](blender/README.md) for your platform.
+2. Select a mesh in Object Mode and open **Object > foil**.
+3. Choose an operation. Blender adds a UV map and keeps the original render map.
+
+## Use Three.js
+
+1. Build the WebAssembly module in [the WebAssembly section](#use-the-webassembly-module).
+2. Run `npm pack ./wasm` at the repository root.
+3. Install the tarball in your project with `npm install ./codepawl-foil-0.1.0.tgz three`.
+
+```js
+import { unwrap } from "@codepawl/foil/three";
+
+mesh.geometry = await unwrap(mesh.geometry, { channel: "uv1", worker: true });
+```
+
+The [npm package](wasm/README.md) includes TypeScript declarations and the WASM binary.
+The adapter returns a new geometry and keeps the original UV channel.
 
 ## Use the command line tool
 
@@ -38,9 +71,10 @@ The tool writes `out.obj` with packed texture coordinates.
 1. Add the target: `rustup target add wasm32-unknown-unknown`.
 2. Build the module: `cargo build --release -p foil-wasm --target wasm32-unknown-unknown`.
 3. Download the test meshes: `uv run python bench/fetch_benchmark.py`.
-4. Run the tests: `node --test wasm/test_wasm.mjs`. The summary prints `pass 3`.
+4. Run the tests: `node --test wasm/test_wasm.mjs`. The summary prints `pass 6`.
+5. Run `npm --prefix wasm test` to install and check the package in a temporary project.
 
-The build writes `target/wasm32-unknown-unknown/release/foil_wasm.wasm`, a file of 331 KB.
+The build writes `target/wasm32-unknown-unknown/release/foil_wasm.wasm`.
 
 ```js
 import { readFile } from "node:fs/promises";
@@ -62,6 +96,7 @@ const result = unwrapAndPack({
 | `marginPx` | `4` | Gap between islands, in pixels of `resolution`. The largest gap is 16 pixels at `1024`. |
 | `resolution` | `1024` | Texture size that you bake at. |
 | `sdLimit` | `4.2` | Stretch limit before `foil` splits an island. |
+| `raysPerEdge` | `0` | Use 0 for the default of 24 rays. The maximum is 65535. |
 | `fast` | `false` | Preview mode. It casts fewer rays and tries fewer positions for each island. |
 | `forcedSeams` | `null` | Pairs of vertex indices. `foil` cuts along each pair. |
 | `faceGroups` | `null` | One polygon ID for each triangle. `foil` does not cut inside a polygon. |
@@ -127,7 +162,8 @@ each triangle's share of UV area and its share of surface area. A uniform scale 
 | `crates/foil-core` | The library. It has no `unsafe` code. |
 | `crates/foil-cli` | The `foil` command line tool. |
 | `crates/foil-wasm` | The WebAssembly bindings. |
-| `wasm/foil.mjs` | The JavaScript loader for browsers and Node. |
+| `wasm/` | The npm package with Three.js bindings and TypeScript declarations. |
+| `blender/` | The Blender extension, native module and installation check. |
 | `bench/` | The benchmark runner, the metrics and the picture renderer. |
 | `results/` | One JSON report for each release and for the `xatlas` baseline. |
 | `decisions.tsv` | A log of each optimization that we kept or reverted. |
