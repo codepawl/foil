@@ -1,8 +1,11 @@
 {
-  "name": "@codepawl/foil",
+  "name": "@codepawlhq/foil",
   "version": "0.1.0",
   "description": "Unwrap, pack and optimize UVs in WebAssembly with an optional Three.js adapter",
   "license": "MIT",
+  "homepage": "https://github.com/codepawl/foil#use-threejs",
+  "bugs": "https://github.com/codepawl/foil/issues",
+  "keywords": ["uv", "unwrap", "atlas", "three", "webassembly"],
   "type": "module",
   "repository": {
     "type": "git",
@@ -48,6 +51,7 @@
     "node.mjs",
     "browser.mjs",
     "LICENSE",
+    "THIRD_PARTY.txt",
     "node-worker.mjs",
     "browser-worker.mjs"
   ],

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as THREE from "three";
-import { loadFoil } from "@codepawl/foil";
-import { unwrap, pack, optimize } from "@codepawl/foil/three";
+import { loadFoil } from "@codepawlhq/foil";
+import { unwrap, pack, optimize } from "@codepawlhq/foil/three";
 
 function compareCorners(source, output) {
   assert.ok(output.index);
