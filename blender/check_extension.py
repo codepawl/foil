@@ -1,5 +1,6 @@
 """Run inside Blender through smoke.py."""
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 
 import bmesh
@@ -178,6 +179,18 @@ def two_islands():
     return mesh, points
 
 
+def check_pin_dialog():
+    mesh, _ = two_islands()
+    mesh.uv_layers.active.data[1].pin_uv = True
+    manager = SimpleNamespace(invoke_props_dialog=lambda operator, title: title)
+    context = SimpleNamespace(active_object=bpy.context.active_object, window_manager=manager)
+    operator = bpy.types.UV_OT_foil_unwrap
+    for mode in ('OBJECT', 'EDIT'):
+        bpy.ops.object.mode_set(mode=mode)
+        assert operator.invoke(operator, context, None) == "This UV map has pins"
+    bpy.ops.object.mode_set(mode='OBJECT')
+
+
 def check_pins_and_rotation():
     mesh, source = two_islands()
     mesh.uv_layers.active.data[1].pin_uv = True
@@ -262,6 +275,7 @@ check_optimize()
 check_quad()
 check_unwrap_options()
 check_material_boundaries()
+check_pin_dialog()
 check_pins_and_rotation()
 check_full_maps()
 check_edit_selection()

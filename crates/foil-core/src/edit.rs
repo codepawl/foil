@@ -207,7 +207,11 @@ pub fn edit_uvs(
         ];
         reserved.push(points);
         for j in 0..3 {
-            let key = (face[j], points[j].map(f64::to_bits));
+            let key = (
+                face[j],
+                points[j].map(f64::to_bits),
+                options.materials.get(i),
+            );
             output.face_uvs[i][j] = *fixed.entry(key).or_insert_with(|| {
                 output.uvs.push(points[j]);
                 output.uvs.len() - 1
@@ -225,8 +229,12 @@ pub fn edit_uvs(
         for (corner, index) in local.into_iter().enumerate() {
             output.face_uvs[global][corner] = *indices[index].get_or_insert_with(|| {
                 let point = result.uvs[index];
-                let key = (input.faces[global][corner], point.map(f64::to_bits));
-                fixed.get(&key).copied().unwrap_or_else(|| {
+                let key = (
+                    input.faces[global][corner],
+                    point.map(f64::to_bits),
+                    options.materials.get(global),
+                );
+                fixed.remove(&key).unwrap_or_else(|| {
                     output.uvs.push(point);
                     output.uvs.len() - 1
                 })

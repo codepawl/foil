@@ -172,6 +172,18 @@ test("pins and partial selections read the requested UV layer without detaching 
   assert.equal(source.hasAttribute("uv1"), false);
 });
 
+test("optimize keeps a material cut even when both endpoints touch unselected faces", async () => {
+  const strip = new THREE.PlaneGeometry(3, 1, 3, 1);
+  const selectedFaces = [0,0, 1,1, 0,0];
+  const materialIds = [0,0, 0,1, 0,0];
+  const result = await optimize(strip, { selectedFaces, materialIds });
+  assert.notEqual(result.index.getX(7), result.index.getX(9));
+  assert.notEqual(result.index.getX(8), result.index.getX(11));
+  for (let corner = 0; corner < strip.index.count; corner++) {
+    assert.deepEqual(uvAt(result, "uv1", corner), uvAt(strip, "uv", corner));
+  }
+});
+
 test("reject ambiguous UV edits and incomplete material groups", async () => {
   const source = new THREE.PlaneGeometry();
   await assert.rejects(unwrap(source, { overwrite: "false", channel: "uv" }), /overwrite/);

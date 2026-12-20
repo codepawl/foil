@@ -55,6 +55,8 @@ The first unwrap needs the whole mesh. When working on a selection, leave enough
 
 ### Choose the output and constraints
 
+If the source map has pins, foil opens the settings before unwrapping or packing. Keep **Respect pins** on to protect the pinned area. If the fixed islands fill the tile, free some space first.
+
 Press **F9** in either mode. **Output > New map** names the result after the operation, such as `foil pack`. Use **Map name** to choose your own name. Blender adds a suffix for duplicates.
 
 **Update active** writes directly to the source map. This changes the rendered texture placement if that map drives a material. When all eight map slots are in use, foil opens the settings before running. Choose **Update active** or cancel and free a slot.

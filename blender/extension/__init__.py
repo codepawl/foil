@@ -183,8 +183,22 @@ class _FoilOperation:
         return True
 
     def invoke(self, context, event):
-        if len(context.active_object.data.uv_layers) >= 8:
+        mesh = context.active_object.data
+        if len(mesh.uv_layers) >= 8:
             return context.window_manager.invoke_props_dialog(self, title="All UV map slots are in use")
+        # A pinned island can fill the tile. Let the artist adjust the settings
+        # before packing, since F9 is unavailable after a cancelled operation.
+        if self.operation != "optimize" and mesh.uv_layers.active is not None:
+            if mesh.is_editmode:
+                edit = bmesh.from_edit_mesh(mesh)
+                layer = edit.loops.layers.uv.active
+                pinned = layer and any(loop[layer].pin_uv for face in edit.faces for loop in face.loops)
+            else:
+                flags = [False] * len(mesh.loops)
+                mesh.uv_layers.active.data.foreach_get("pin_uv", flags)
+                pinned = any(flags)
+            if pinned:
+                return context.window_manager.invoke_props_dialog(self, title="This UV map has pins")
         return self.execute(context)
 
     def draw(self, context):
