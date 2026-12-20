@@ -197,6 +197,10 @@ pub fn edit_uvs(
     let mut fixed = HashMap::default();
     for (i, face) in input.faces.iter().enumerate() {
         if next.peek() == Some(&i) {
+            // Report the original triangle number before the selection is renumbered.
+            if operation != UvOperation::Unwrap {
+                existing::check_uv_area(options.corner_uvs, [3 * i, 3 * i + 1, 3 * i + 2], i)?;
+            }
             next.next();
             continue;
         }

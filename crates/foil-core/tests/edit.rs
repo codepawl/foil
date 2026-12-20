@@ -228,3 +228,24 @@ fn reject_bad_masks_missing_source_and_empty_selection() {
         assert!(run(&sheet(), UvOperation::Unwrap, edit).is_err());
     }
 }
+
+#[test]
+fn invalid_uv_errors_use_the_original_triangle_number() {
+    let mut source = UV;
+    source[4] = source[3];
+    for op in [UvOperation::Pack, UvOperation::Optimize] {
+        let edit = EditOptions {
+            corner_uvs: &source,
+            selected_faces: &[0, 1],
+            ..Default::default()
+        };
+        let error = run(&sheet(), op, edit).unwrap_err();
+        assert!(error.starts_with("Face 1 "), "{error}");
+        let skip_invalid = EditOptions {
+            selected_faces: &[1, 0],
+            ..edit
+        };
+        let (result, _) = run(&sheet(), op, skip_invalid).unwrap();
+        assert_eq!(corners(&result)[3..], source[3..]);
+    }
+}

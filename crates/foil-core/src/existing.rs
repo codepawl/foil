@@ -179,6 +179,20 @@ fn prepared_layout(input: &UvOutput, config: &UnwrapConfig) -> Result<MeshInput,
     Ok(crate::normalize_to_unit_size(&mesh))
 }
 
+pub(crate) fn check_uv_area(
+    uvs: &[[f64; 2]],
+    face: [usize; 3],
+    index: usize,
+) -> Result<(), String> {
+    let area = crate::parameterize::signed_uv_area(uvs, face);
+    if !area.is_finite() || area == 0.0 {
+        return Err(format!(
+            "Face {index} needs a UV triangle with finite nonzero area"
+        ));
+    }
+    Ok(())
+}
+
 fn corner_ids(input: &UvOutput, mesh: &MeshInput) -> Result<Vec<[usize; 3]>, String> {
     let mut vertices = std::collections::HashMap::new();
     let mut faces = Vec::with_capacity(mesh.faces.len());
@@ -193,12 +207,7 @@ fn corner_ids(input: &UvOutput, mesh: &MeshInput) -> Result<Vec<[usize; 3]>, Str
             let next = vertices.len();
             ids[corner] = *vertices.entry(key).or_insert(next);
         }
-        let area = crate::parameterize::signed_uv_area(&input.uvs, *uv_face);
-        if !area.is_finite() || area == 0.0 {
-            return Err(format!(
-                "Face {index} needs a UV triangle with finite nonzero area"
-            ));
-        }
+        check_uv_area(&input.uvs, *uv_face, index)?;
         faces.push(ids);
     }
 
