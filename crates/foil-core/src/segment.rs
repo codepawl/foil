@@ -530,6 +530,30 @@ enum MaterializedChart {
     NeedsExtraCuts(Vec<usize>),
 }
 
+/// Remove shared seams only if this produces a single disk without new cuts.
+pub(crate) fn uncut_disk(
+    mesh: &PreparedMesh,
+    faces: &[usize],
+    costs: &[f64],
+) -> Option<ChartDisk> {
+    let mut lookup = HashMap::default();
+    for (local, &face) in faces.iter().enumerate() {
+        lookup.insert(face, local);
+        for corner in 0..3 {
+            let edge = &mesh.edges[mesh.face_edge_indices[face][corner]];
+            if edge.is_forced_seam
+                && mesh.face_neighbors[face][corner].is_some_and(|n| lookup.contains_key(&n))
+            {
+                return None;
+            }
+        }
+    }
+    match materialize_cut_chart(mesh, faces, &lookup, &HashSet::default(), costs) {
+        MaterializedChart::Disk(disk) => Some(disk),
+        _ => None,
+    }
+}
+
 fn materialize_cut_chart(
     mesh: &PreparedMesh,
     comp_faces: &[usize],

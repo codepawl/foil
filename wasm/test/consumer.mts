@@ -3,7 +3,9 @@ import { unwrap, optimize, pack } from "@codepawlhq/foil/three";
 import { PlaneGeometry, type BufferGeometry } from "three";
 
 const input = new PlaneGeometry();
-const result: BufferGeometry = await unwrap(input, { channel: "uv1", worker: true });
+const result: BufferGeometry = await unwrap(input, {
+  channel: "uv1", worker: true, preset: "fewer-islands", front: "-z",
+});
 await optimize(result, { sourceChannel: "uv1", channel: "uv2" });
 await pack(input, { resolution: 512, marginPx: 8 });
 // @ts-expect-error A UV channel cannot replace positions.
@@ -11,7 +13,11 @@ await unwrap(input, { channel: "position" });
 
 const foil = await loadFoil();
 const triangle = { positions: [0,0,0, 1,0,0, 0,1,0], faces: [0,1,2] };
-const atlas: UvResult = foil.unwrapAndPack(triangle);
+const atlas: UvResult = foil.unwrapAndPack({ ...triangle, preset: "low-stretch", symmetry: "off" });
+// @ts-expect-error Symmetry accepts an axis or "off".
+await unwrap(input, { symmetry: true });
+// @ts-expect-error Only unwrap accepts a preset.
+await pack(input, { preset: "compact" });
 const cornerUvs = new Float32Array(6);
 foil.packUvs({ ...triangle, cornerUvs });
 foil.optimizeUvs({ ...triangle, cornerUvs });

@@ -1,5 +1,9 @@
 #![forbid(unsafe_code)]
 
+mod artist;
+mod join;
+mod symmetry;
+pub use artist::{ArtistOptions, Axis, Front, UnwrapPreset};
 mod fast_hash;
 mod existing;
 pub use existing::{optimize_uvs, pack_uvs};
@@ -261,6 +265,15 @@ pub fn unwrap_and_pack(
     input: &MeshInput,
     config: &UnwrapConfig,
 ) -> Result<(UvOutput, UnwrapStats), String> {
+    unwrap_with_options(input, config, &ArtistOptions::default())
+}
+
+/// Unwrap with artist controls, leaving the original configuration and API intact.
+pub fn unwrap_with_options(
+    input: &MeshInput,
+    config: &UnwrapConfig,
+    options: &ArtistOptions,
+) -> Result<(UvOutput, UnwrapStats), String> {
     if input.positions.is_empty() || input.faces.is_empty() {
         return Err("Input mesh has no vertices or faces".to_string());
     }
@@ -273,28 +286,81 @@ pub fn unwrap_and_pack(
     } else {
         normalize_to_unit_size(input)
     };
-    let prepared = mesh::PreparedMesh::from_input(&pipeline_input);
-    let prep_ms = timer.elapsed_ms_and_reset();
-
-    let effective_rays = if config.fast_mode {
-        config.rays_per_edge.min(12)
+    let mut prep_ms = 0.0;
+    let mut visibility_ms = 0.0;
+    let mut segment_ms = 0.0;
+    let mut parameterize_ms = 0.0;
+    // The solver only sees one half under symmetry. Report the original
+    // topology, including shared center edges and split non-manifold edges.
+    let mut edge_count = if options.symmetry.is_some() {
+        mesh::PreparedMesh::from_input(&pipeline_input).edges.len()
     } else {
-        config.rays_per_edge
+        0
     };
-    let cut_costs = visibility::estimate_cut_costs(&prepared, effective_rays);
-    let visibility_ms = timer.elapsed_ms_and_reset();
+    let balance = !config.fast_mode && options.preset != UnwrapPreset::LowStretch;
+    let mut solve = |source: &MeshInput| {
+        let prepared = mesh::PreparedMesh::from_input(source);
+        if options.symmetry.is_none() {
+            edge_count = prepared.edges.len();
+        }
+        prep_ms = timer.elapsed_ms_and_reset();
 
-    let initial_charts = segment::build_disk_charts(&prepared, &cut_costs);
-    let segment_ms = timer.elapsed_ms_and_reset();
+        let effective_rays = if config.fast_mode {
+            config.rays_per_edge.min(12)
+        } else {
+            config.rays_per_edge
+        };
+        let mut cut_costs = visibility::estimate_cut_costs(&prepared, effective_rays);
+        if let Some(front) = options.front {
+            // Symmetry solves the negative half and copies its cuts to the positive half.
+            let view = match front {
+                Front::Positive(axis) if Some(axis) == options.symmetry => Front::Negative(axis),
+                _ => front,
+            };
+            artist::protect_front(&prepared, &mut cut_costs, view);
+        }
+        visibility_ms = timer.elapsed_ms_and_reset();
 
-    let (parameterized_charts, split_count) =
-        parameterize::parameterize_charts(&prepared, initial_charts, &cut_costs, config);
-    let parameterize_ms = timer.elapsed_ms_and_reset();
+        let initial_charts = segment::build_disk_charts(&prepared, &cut_costs);
+        segment_ms = timer.elapsed_ms_and_reset();
 
-    let chart_count = parameterized_charts.len();
-    let (mut uv_output, pack_scale) = pack::pack_charts(&prepared, parameterized_charts, config);
-    uv_output.positions.clone_from(&input.positions);
-    uv_output.face_positions.clone_from(&input.faces);
+        let mut settings = config.clone();
+        // A half mesh has an open center line. Limit stretch before copying
+        // a distorted patch onto both sides of the model.
+        if options.symmetry.is_some() {
+            settings.sd_limit = settings.sd_limit.min(2.4);
+        }
+        if options.preset == UnwrapPreset::LowStretch {
+            settings.sd_limit = settings.sd_limit.min(2.25);
+        }
+        let (mut charts, splits) =
+            parameterize::parameterize_charts(&prepared, initial_charts, &cut_costs, &settings);
+        if options.preset == UnwrapPreset::FewerIslands {
+            charts = join::merge_small_charts(&prepared, charts, &cut_costs);
+        }
+        // Correct area before reflection so different diagonals on the
+        // matching quads cannot move corresponding corners independently.
+        if balance && options.symmetry.is_some() {
+            for chart in &mut charts {
+                parameterize::balance_area(chart);
+            }
+        }
+        parameterize_ms = timer.elapsed_ms_and_reset();
+        (charts, splits)
+    };
+    let (charts, split_count) = match options.symmetry {
+        Some(axis) => symmetry::symmetric_charts(&pipeline_input, axis as usize, solve)?,
+        None => solve(&pipeline_input),
+    };
+    let chart_count = charts.len();
+    let (uv_output, pack_scale) = pack::pack_artist_layout(
+        &input.positions,
+        &input.faces,
+        charts,
+        config,
+        balance && options.symmetry.is_none(),
+        options.preset == UnwrapPreset::Compact,
+    );
     let pack_ms = timer.elapsed_ms_and_reset();
 
     Ok((
@@ -303,7 +369,7 @@ pub fn unwrap_and_pack(
             chart_count,
             pack_scale,
             runtime_ms: 0.0,
-            edge_count: prepared.edges.len(),
+            edge_count,
             split_count,
             prep_ms,
             visibility_ms,

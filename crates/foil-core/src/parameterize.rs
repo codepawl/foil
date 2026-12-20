@@ -1332,9 +1332,6 @@ fn try_isometric_strip_unfold(disk: &ChartDisk, frames: &[TriFrame]) -> Option<V
         for j in (i + 1)..face_count {
             let fa = disk.local_faces[i];
             let fb = disk.local_faces[j];
-            if fa.iter().any(|va| fb.contains(va)) {
-                continue;
-            }
             if triangles_overlap_2d(
                 [uvs[fa[0]], uvs[fa[1]], uvs[fa[2]]],
                 [uvs[fb[0]], uvs[fb[1]], uvs[fb[2]]],
@@ -1346,42 +1343,17 @@ fn try_isometric_strip_unfold(disk: &ChartDisk, frames: &[TriFrame]) -> Option<V
     Some(uvs)
 }
 
-fn triangles_overlap_2d(tri_a: [[f64; 2]; 3], tri_b: [[f64; 2]; 3]) -> bool {
-    let min_ax = tri_a[0][0].min(tri_a[1][0]).min(tri_a[2][0]);
-    let max_ax = tri_a[0][0].max(tri_a[1][0]).max(tri_a[2][0]);
-    let min_ay = tri_a[0][1].min(tri_a[1][1]).min(tri_a[2][1]);
-    let max_ay = tri_a[0][1].max(tri_a[1][1]).max(tri_a[2][1]);
-    let min_bx = tri_b[0][0].min(tri_b[1][0]).min(tri_b[2][0]);
-    let max_bx = tri_b[0][0].max(tri_b[1][0]).max(tri_b[2][0]);
-    let min_by = tri_b[0][1].min(tri_b[1][1]).min(tri_b[2][1]);
-    let max_by = tri_b[0][1].max(tri_b[1][1]).max(tri_b[2][1]);
-    if max_ax < min_bx || max_bx < min_ax || max_ay < min_by || max_by < min_ay {
-        return false;
-    }
-    let cent_a = [
-        (tri_a[0][0] + tri_a[1][0] + tri_a[2][0]) / 3.0,
-        (tri_a[0][1] + tri_a[1][1] + tri_a[2][1]) / 3.0,
-    ];
-    let cent_b = [
-        (tri_b[0][0] + tri_b[1][0] + tri_b[2][0]) / 3.0,
-        (tri_b[0][1] + tri_b[1][1] + tri_b[2][1]) / 3.0,
-    ];
-    point_in_tri_2d(cent_a, tri_b)
-        || point_in_tri_2d(cent_b, tri_a)
-        || tri_a.iter().any(|&pt| point_in_tri_2d(pt, tri_b))
-        || tri_b.iter().any(|&pt| point_in_tri_2d(pt, tri_a))
-}
-
-fn point_in_tri_2d(pt: [f64; 2], tri: [[f64; 2]; 3]) -> bool {
-    let sign = |p1: [f64; 2], p2: [f64; 2], p3: [f64; 2]| -> f64 {
-        (p1[0] - p3[0]) * (p2[1] - p3[1]) - (p2[0] - p3[0]) * (p1[1] - p3[1])
+fn triangles_overlap_2d(a: [[f64; 2]; 3], b: [[f64; 2]; 3]) -> bool {
+    // A strip has positive winding. An edge with the other triangle entirely
+    // outside it separates the two interiors, including at a shared vertex.
+    let separated = |first: [[f64; 2]; 3], second: [[f64; 2]; 3]| {
+        (0..3).any(|i| {
+            let start = first[i];
+            let end = first[(i + 1) % 3];
+            second.iter().all(|&point| orient2d(start, end, point) <= 0.0)
+        })
     };
-    let d1 = sign(pt, tri[0], tri[1]);
-    let d2 = sign(pt, tri[1], tri[2]);
-    let d3 = sign(pt, tri[2], tri[0]);
-    let has_neg = (d1 < 0.0) || (d2 < 0.0) || (d3 < 0.0);
-    let has_pos = (d1 > 0.0) || (d2 > 0.0) || (d3 > 0.0);
-    !(has_neg && has_pos)
+    !separated(a, b) && !separated(b, a)
 }
 
 fn flatten_triangle_2d(p0: [f64; 3], p1: [f64; 3], p2: [f64; 3]) -> [[f64; 2]; 3] {
@@ -1488,11 +1460,30 @@ fn triangle_svd_and_sd(uvs: &[[f64; 2]], face: &[usize; 3], frame: &TriFrame) ->
 mod area;
 pub(crate) use area::{balance_area, balance_existing};
 
+/// A percentile alone can hide a single badly stretched triangle at a join.
+pub(crate) fn within_join_limits(chart: &ParameterizedChart) -> bool {
+    let disk = &chart.disk;
+    let frames = build_tri_frames(&disk.local_positions, &disk.local_faces);
+    disk.local_faces.iter().zip(frames).all(|(face, frame)| {
+        let ([major, minor], _) = triangle_svd_and_sd(&chart.uvs, face, &frame);
+        frame.area_3d > 1e-12 && major <= 2.5 * minor && (0.5..=2.0).contains(&(major * minor))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const SEGMENT_COUNT: usize = 32;
+
+    #[test]
+    fn strips_can_touch_but_cannot_fold_over_a_shared_corner() {
+        let triangle = [[0., 0.], [1., 0.], [0., 1.]];
+        assert!(triangles_overlap_2d(triangle, [[0., 0.], [2., 0.1], [0.1, 2.]]));
+        assert!(triangles_overlap_2d(triangle, [[-1., 0.2], [2., 0.2], [2., 0.25]]));
+        assert!(!triangles_overlap_2d(triangle, [[0., 0.], [0., 1.], [-1., 0.]]));
+        assert!(!triangles_overlap_2d(triangle, [[0., 0.], [-1., 0.], [0., -1.]]));
+    }
 
     /// A flat plate with an off-centre round hole, opened along one radial cut so it is a disk.
     /// Vertex `i` of the outer ring and vertex `SEGMENT_COUNT + 1 + i` of the inner ring share

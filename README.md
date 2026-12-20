@@ -32,6 +32,35 @@ Packing and optimization use existing UVs. Two faces share an island across an e
 Packing preserves relative sizes and shapes. It does not repair overlaps inside a single island.
 Optimization keeps island boundaries and tile offsets fixed. Both operations reject UV triangles with zero area.
 
+## Choose how to unwrap
+
+Build from source to use the artist controls. The 0.1.0 downloads use the original settings.
+
+| Preset | When to use it | Tradeoff |
+| --- | --- | --- |
+| `balanced` | Start with the usual foil settings. | Small islands can remain. |
+| `fewer-islands` | Join small pieces before painting across seams. | Some areas can stretch more. |
+| `low-stretch` | Keep checker squares closer to their original shape. | Extra cuts and less uniform texel density are possible. |
+| `compact` | Try a second packing order for long, thin islands. | Packing takes longer. |
+
+Set `front` to the local direction facing the viewer. This makes cuts on that side more expensive.
+The default `auto` uses visibility and creases without favoring an axis. Mark seams yourself to require specific cuts.
+
+Set `symmetry` to the axis perpendicular to the mirror plane. The two halves get matching cuts and separate texture space.
+The plane runs through the center of the bounding box. Split polygons along that plane first.
+
+Matching halves need the same polygon outlines. Pass polygon IDs when the two sides use different quad diagonals.
+Turn symmetry off to allow islands to cross the center.
+
+For a model facing negative Y, try these settings in a local build.
+
+```js
+const atlas = await unwrap(geometry, { preset: "fewer-islands", front: "-y", symmetry: "x" });
+```
+
+In Blender, press **F9** after **Unwrap with foil** to set **Preset**, **Front** and **Symmetry**.
+In Rust, pass `&ArtistOptions::from_names("fewer-islands", "x", "-y")?` as the third argument to `unwrap_with_options`.
+
 ## Use Blender
 
 1. Download the [extension ZIP for your platform](blender/README.md#install). Keep it zipped.
@@ -79,6 +108,9 @@ The tool writes `out.obj` with packed texture coordinates.
 | `--res` | `1024` | Texture size that you bake at. `foil` scales the gap to match it. |
 | `--sd-limit` | `4.2` | Stretch limit. `foil` splits an island that stretches more than this value. |
 | `--no-weld` | off | Keep vertices at the same place apart. `foil` then cuts between them. |
+| `--preset` | `balanced` | Choose a [preset](#choose-how-to-unwrap). |
+| `--front` | `auto` | Favor cuts away from `x`, `-x`, `y`, `-y`, `z` or `-z`. |
+| `--symmetry` | `off` | Mirror matching triangle meshes along `x`, `y` or `z`. |
 | `--stats` | none | Path of a JSON file for the chart count and the time of each stage. |
 
 ## Use the WebAssembly module
@@ -86,7 +118,7 @@ The tool writes `out.obj` with packed texture coordinates.
 1. Add the target: `rustup target add wasm32-unknown-unknown`.
 2. Build the module: `cargo build --release -p foil-wasm --target wasm32-unknown-unknown`.
 3. Download the test meshes: `uv run python bench/fetch_benchmark.py`.
-4. Run the tests: `node --test wasm/test_wasm.mjs`. The summary prints `pass 6`.
+4. Run `node --test wasm/test_wasm.mjs`. All seven tests should pass.
 5. Run `npm --prefix wasm test` to install and check the package in a temporary project.
 
 The build writes `target/wasm32-unknown-unknown/release/foil_wasm.wasm`.
@@ -115,12 +147,36 @@ const result = unwrapAndPack({
 | `fast` | `false` | Preview mode. It casts fewer rays and tries fewer positions for each island. |
 | `forcedSeams` | `null` | Pairs of vertex indices. `foil` cuts along each pair. |
 | `faceGroups` | `null` | One polygon ID for each triangle. `foil` does not cut inside a polygon. |
+| `preset`, `front`, `symmetry` | `balanced`, `auto`, `off` | Use the same [artist controls](#choose-how-to-unwrap) as the CLI. |
 
 The module always joins vertices that sit at exactly the same place. The result keeps your vertex indices.
 
 If a position is `NaN` or infinite, or an index points outside the mesh, `unwrapAndPack` throws an error that names the element.
 
-## Results against xatlas
+## Artist preset results
+
+We ran the [12 benchmark meshes](data/meshes/manifest.json) through the Rust API with a four pixel margin at 1024.
+Each run used 24 rays per edge, automatic front direction and symmetry off.
+The table sums island counts and averages the other columns across meshes.
+
+| Preset | Total islands | Area error | Stretch ratio | Atlas in use |
+| --- | ---: | ---: | ---: | ---: |
+| 0.1.0 | 5,622 | 5.64% | 1.168 | 58.58% |
+| Balanced | 5,612 | 5.64% | 1.168 | 58.58% |
+| Fewer islands | 4,247 | 5.62% | 1.167 | 58.42% |
+| Low stretch | 5,721 | 3.78% | 1.073 | 59.50% |
+| Compact | 5,612 | 5.64% | 1.168 | 61.06% |
+
+The stretch ratio compares the largest and smallest local scale factors, weighted by surface area.
+A ratio of 1 means uniform scaling in all directions. Results vary by mesh.
+For example, `fewer-islands` cut Suzanne from 54 islands to 40 and kept all 12 islands on fandisk.
+The new strip overlap check also changes the default layout on two meshes.
+
+[Per mesh results](results/artist_presets.csv) include one timing sample per run.
+We counted pairs of triangles with more than `1e-12` square UV units in common.
+The benchmark script below uses a pixel grid for overlap and reads rounded OBJ coordinates.
+
+## Earlier results against xatlas
 
 We ran `foil` and `xatlas 0.0.11` on the same 12 meshes. The set has organic models, CAD parts, game assets and two noisy triangle soups.
 
@@ -156,6 +212,8 @@ Four meshes show the largest differences:
 1. Install the Python dependencies: `uv sync`.
 2. Download the test meshes: `uv run python bench/fetch_benchmark.py`.
 3. Run the benchmark: `uv run python bench/run_bench.py --method foil --tag my_run`.
+
+Add `--preset fewer-islands`, `--preset low-stretch` or `--preset compact` to compare a different preset.
 
 The run prints one row for each mesh and writes `results/my_run.json`. The `areaErr` column
 shows how evenly the mesh gets texture space. It sums the absolute differences between

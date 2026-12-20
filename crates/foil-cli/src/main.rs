@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use foil_core::mesh::{format_uv_obj, parse_obj_str};
-use foil_core::{unwrap_and_pack, UnwrapConfig};
+use foil_core::{unwrap_with_options, ArtistOptions, UnwrapConfig};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -11,6 +11,9 @@ fn main() {
     let mut output_path: Option<PathBuf> = None;
     let mut stats_path: Option<PathBuf> = None;
     let mut config = UnwrapConfig::default();
+    let mut preset = "balanced";
+    let mut front = "auto";
+    let mut symmetry = "off";
 
     let mut index = 1usize;
     while index < args.len() {
@@ -45,6 +48,15 @@ fn main() {
                     config.sd_limit = val.parse().unwrap_or(config.sd_limit);
                 }
             }
+            flag @ ("--preset" | "--symmetry" | "--front") => {
+                index += 1;
+                let value = args.get(index).map(String::as_str).unwrap_or("");
+                match flag {
+                    "--preset" => preset = value,
+                    "--symmetry" => symmetry = value,
+                    _ => front = value,
+                }
+            }
             "--no-weld" => {
                 config.weld_positions = false;
             }
@@ -56,6 +68,10 @@ fn main() {
         index += 1;
     }
 
+    let options = ArtistOptions::from_names(preset, symmetry, front).unwrap_or_else(|error| {
+        eprintln!("{error}");
+        std::process::exit(2);
+    });
     let in_path = input_path.unwrap_or_else(|| {
         eprintln!("Missing --input <obj>");
         std::process::exit(2);
@@ -75,7 +91,7 @@ fn main() {
     });
 
     let start = Instant::now();
-    let (uv_output, mut stats) = unwrap_and_pack(&mesh_input, &config).unwrap_or_else(|err| {
+    let (uv_output, mut stats) = unwrap_with_options(&mesh_input, &config, &options).unwrap_or_else(|err| {
         eprintln!("Unwrap failed on {}: {err}", in_path.display());
         std::process::exit(1);
     });

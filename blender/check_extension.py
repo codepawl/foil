@@ -94,8 +94,40 @@ def check_quad():
     assert len(set(coordinates(mesh.uv_layers.active))) == 4
 
 
+def check_unwrap_options():
+    props = bpy.ops.uv.foil_unwrap.get_rna_type().properties
+    assert props["preset"].default == "balanced"
+    assert props["front"].default == "auto"
+    assert props["symmetry"].default == "off"
+    for operator in (bpy.ops.uv.foil_pack, bpy.ops.uv.foil_optimize):
+        assert {"preset", "front", "symmetry"}.isdisjoint(operator.get_rna_type().properties.keys())
+
+    # The two quads meet at X = 0. Symmetry packs the halves separately.
+    mesh = active_mesh(
+        [(-1, 0, 0), (0, 0, 0), (1, 0, 0), (-1, 1, 0), (0, 1, 0), (1, 1, 0)],
+        [(0, 1, 4, 3), (1, 2, 5, 4)],
+    )
+    assert bpy.ops.uv.foil_unwrap() == {'FINISHED'}
+    original = coordinates(mesh.uv_layers.active)
+    assert original[1] == original[4]
+    for preset in ("fewer-islands", "low-stretch", "compact"):
+        assert bpy.ops.uv.foil_unwrap(preset=preset, front="-y", symmetry="x") == {'FINISHED'}
+        points = coordinates(mesh.uv_layers.active)
+        assert points[1] != points[4] and points[2] != points[7]
+        assert all(0 <= axis <= 1 for point in points for axis in point)
+    assert coordinates(mesh.uv_layers[0]) == original
+    assert mesh.uv_layers[0].active_render
+
+    mesh.vertices[0].co.y += 0.25
+    mesh.update()
+    before = [coordinates(layer) for layer in mesh.uv_layers]
+    expect_error(lambda: bpy.ops.uv.foil_unwrap(symmetry="x"), "symmetry")
+    assert [coordinates(layer) for layer in mesh.uv_layers] == before
+
+
 install()
 check_unwrap()
 check_optimize()
 check_quad()
+check_unwrap_options()
 print("foil Blender extension checks passed")

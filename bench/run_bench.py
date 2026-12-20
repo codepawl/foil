@@ -57,7 +57,7 @@ def run_xatlas(input_obj: Path, output_obj: Path) -> float:
     return elapsed_ms
 
 
-def run_foil(input_obj: Path, output_obj: Path, binary: Path) -> float:
+def run_foil(input_obj: Path, output_obj: Path, binary: Path, preset: str | None = None) -> float:
     stats_json = output_obj.with_suffix(".stats.json")
     t0 = time.perf_counter()
     proc = subprocess.run(
@@ -75,6 +75,7 @@ def run_foil(input_obj: Path, output_obj: Path, binary: Path) -> float:
             "1024",
             "--sd-limit",
             "4.2",
+            *(["--preset", preset] if preset else []),
         ],
         capture_output=True,
         text=True,
@@ -92,14 +93,20 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--method", choices=["xatlas", "foil"], required=True)
     parser.add_argument("--tag", default=None)
+    parser.add_argument("--preset", choices=["balanced", "fewer-islands", "low-stretch", "compact"])
     parser.add_argument(
         "--binary",
         default=str(ROOT / "target" / "release" / "foil"),
     )
     args = parser.parse_args()
+    if args.preset and args.method != "foil":
+        parser.error("--preset requires --method foil")
 
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-    tag = args.tag or ("xatlas_baseline" if args.method == "xatlas" else "foil_v06")
+    default_tag = "xatlas_baseline" if args.method == "xatlas" else "foil_v06"
+    if args.preset:
+        default_tag = f"foil_{args.preset}"
+    tag = args.tag or default_tag
     out_mesh_dir = OUT_DIR / args.method
     out_mesh_dir.mkdir(parents=True, exist_ok=True)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -111,7 +118,7 @@ def main() -> None:
         if args.method == "xatlas":
             rt_ms = run_xatlas(in_obj, out_obj)
         else:
-            rt_ms = run_foil(in_obj, out_obj, Path(args.binary))
+            rt_ms = run_foil(in_obj, out_obj, Path(args.binary), args.preset)
         metrics = evaluate_uv(name, in_obj, out_obj, rt_ms)
         metrics["category"] = info["category"]
         rows.append(metrics)
@@ -148,6 +155,8 @@ def main() -> None:
             "runtime_ms": float(np.mean([r["runtime_ms"] for r in rows])),
         },
     }
+    if args.preset:
+        summary["preset"] = args.preset
     out_json.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     mean_metrics = summary["mean"]
     print("\nMean across 12 meshes:")

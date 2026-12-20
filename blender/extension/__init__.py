@@ -4,12 +4,12 @@
 from math import isfinite
 
 import bpy
-from bpy.props import IntProperty
+from bpy.props import EnumProperty, IntProperty
 
 import codepawl_foil_native
 
 
-def _corners(mesh, operation, margin, resolution):
+def _corners(mesh, operation, margin, resolution, **options):
     if not mesh.polygons:
         raise ValueError("Select a mesh with faces")
     if len(mesh.uv_layers) >= 8:
@@ -34,6 +34,7 @@ def _corners(mesh, operation, margin, resolution):
         coordinates,
         margin,
         resolution,
+        **options,
     )
 
     # A polygon loop can occur in several triangles but stores only one UV.
@@ -85,11 +86,15 @@ class _FoilOperation:
             return False
         return True
 
+    def _options(self):
+        return {}
+
     def execute(self, context):
         mesh = context.active_object.data
         try:
             values, charts = _corners(
-                mesh, self.operation, getattr(self, "margin_px", 4), getattr(self, "resolution", 1024)
+                mesh, self.operation, getattr(self, "margin_px", 4), getattr(self, "resolution", 1024),
+                **self._options(),
             )
             layer = _write_layer(mesh, values)
         except (ValueError, RuntimeError, OverflowError) as error:
@@ -110,6 +115,38 @@ class UV_OT_foil_unwrap(_PackedOperation, bpy.types.Operator):
     bl_label = "Unwrap with foil"
     bl_description = "Unwrap the active mesh into a new UV map using marked seams"
     operation = "unwrap"
+
+    preset: EnumProperty(
+        name="Preset",
+        items=[
+            ("balanced", "Balanced", "Use the original foil settings"),
+            ("fewer-islands", "Fewer islands", "Join small islands where the surface allows it"),
+            ("low-stretch", "Low stretch", "Limit stretch even if the mesh needs more cuts"),
+            ("compact", "Compact", "Fit more of the UV map into the tile"),
+        ],
+        default="balanced",
+    )
+    front: EnumProperty(
+        name="Front",
+        description="Favor cuts away from the front of the model in local coordinates",
+        items=[
+            ("auto", "Auto", "Use surface visibility without a preferred direction"),
+            *((axis.lower(), axis, f"The front faces local {axis}") for axis in ("X", "-X", "Y", "-Y", "Z", "-Z")),
+        ],
+        default="auto",
+    )
+    symmetry: EnumProperty(
+        name="Symmetry",
+        description="Mirror the unwrap across the center of the bounding box and pack both halves separately",
+        items=[
+            ("off", "Off", "Unwrap the whole mesh"),
+            *((axis.lower(), axis, f"Match both halves along local {axis}") for axis in "XYZ"),
+        ],
+        default="off",
+    )
+
+    def _options(self):
+        return {"preset": self.preset, "symmetry": self.symmetry, "front": self.front}
 
 
 class UV_OT_foil_pack(_PackedOperation, bpy.types.Operator):

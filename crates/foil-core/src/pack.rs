@@ -185,9 +185,20 @@ pub fn pack_charts(
 pub(crate) fn pack_layout(
     positions: &[[f64; 3]],
     faces: &[[usize; 3]],
+    charts: Vec<ParameterizedChart>,
+    config: &UnwrapConfig,
+    balance_area: bool,
+) -> (UvOutput, f64) {
+    pack_artist_layout(positions, faces, charts, config, balance_area, false)
+}
+
+pub(crate) fn pack_artist_layout(
+    positions: &[[f64; 3]],
+    faces: &[[usize; 3]],
     mut charts: Vec<ParameterizedChart>,
     config: &UnwrapConfig,
     balance_area: bool,
+    compact: bool,
 ) -> (UvOutput, f64) {
     if charts.is_empty() {
         return (
@@ -202,9 +213,13 @@ pub(crate) fn pack_layout(
     }
 
     let mut base_rotations = Vec::with_capacity(charts.len());
+    let mut extents = Vec::new();
     let mut total_area_2d = 0.0f64;
     for chart in &charts {
-        let (angle, _, _) = min_area_box_stats(&chart.uvs);
+        let (angle, width, height) = min_area_box_stats(&chart.uvs);
+        if compact {
+            extents.push(width.max(height));
+        }
         base_rotations.push(angle);
         total_area_2d += chart.area_3d.max(1e-8);
     }
@@ -295,6 +310,35 @@ pub(crate) fn pack_layout(
             low = mid;
         } else {
             high = mid;
+        }
+    }
+
+    // Try long thin islands first. Only replace the original layout if
+    // the same gutter fits at a larger scale.
+    if compact && !best_placements.is_empty() {
+        let original = order.clone();
+        order.sort_by(|&a, &b| extents[b].total_cmp(&extents[a]));
+        if order != original {
+            let mut upper = theoretical_max_scale;
+            for _ in 0..8 {
+                let scale = 0.5 * (best_scale + upper);
+                if let Some(placements) = try_pack_at_scale(
+                    &charts,
+                    &base_rotations,
+                    &order,
+                    scale,
+                    half_margin,
+                    fast_mode,
+                    &mut board,
+                    &mut rotated_scratch,
+                    &mut dilation_scratch,
+                ) {
+                    best_scale = scale;
+                    best_placements = placements;
+                } else {
+                    upper = scale;
+                }
+            }
         }
     }
 

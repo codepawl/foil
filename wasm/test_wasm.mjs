@@ -187,6 +187,27 @@ test("foil-wasm honors forcedSeams and synchronous loading", async () => {
   );
 });
 
+test("artist settings preserve defaults and split symmetric halves into separate islands", async () => {
+  const { unwrapAndPack } = loadFoilWasmSync(await readFile(WASM_PATH));
+  const mesh = {
+    positions: new Float32Array([-1,0,0, 0,-1,0, 0,1,0, 1,0,0]),
+    faces: new Uint32Array([0,1,2, 3,2,1]),
+  };
+  const original = unwrapAndPack(mesh);
+  assert.equal(original.stats.chart_count, 1);
+  const balanced = unwrapAndPack({ ...mesh, preset: "balanced", front: "auto", symmetry: "off" });
+  assert.deepEqual(balanced.uvs, original.uvs);
+  assert.deepEqual(balanced.faceUvs, original.faceUvs);
+
+  for (const preset of ["fewer-islands", "low-stretch", "compact"]) {
+    const result = unwrapAndPack({ ...mesh, preset, front: "-z", symmetry: "x" });
+    assertValidUvResult(mesh.positions, mesh.faces, result, preset);
+    assert.equal(result.stats.chart_count, 2);
+    assert.notEqual(result.faceUvs[1], result.faceUvs[5]);
+    assert.notEqual(result.faceUvs[2], result.faceUvs[4]);
+  }
+});
+
 test("foil-wasm handles 50,000-triangle torus in fast mode with 0 flips", async () => {
   const wasmBytes = await readFile(WASM_PATH);
   const { unwrapAndPack } = await loadFoilWasm(wasmBytes);
@@ -259,6 +280,9 @@ test("packUvs and optimizeUvs reject malformed buffers and recover after Rust er
   assert.throws(() => unwrapAndPack({ ...mesh, marginPx: 0 }), /marginPx/);
   assert.throws(() => unwrapAndPack({ ...mesh, resolution: 32 }), /resolution/);
   assert.throws(() => unwrapAndPack({ ...mesh, sdLimit: NaN }), /sdLimit/);
+  assert.throws(() => unwrapAndPack({ ...mesh, preset: "invalid" }), /preset/);
+  assert.throws(() => unwrapAndPack({ ...mesh, front: "left" }), /front/);
+  assert.throws(() => unwrapAndPack({ ...mesh, symmetry: true }), /symmetry/);
   assert.throws(() => unwrapAndPack({ ...mesh, faceGroups: [1, 2] }), /faceGroups/);
   for (const operation of [packUvs, optimizeUvs]) {
     assert.throws(() => operation({ ...mesh, cornerUvs: [0, 0] }), /cornerUvs/);

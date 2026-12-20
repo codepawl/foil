@@ -46,11 +46,31 @@ Choose `uv`, `uv1`, `uv2` or `uv3` for either channel. If the output channel alr
 
 `worker: true` runs the solver in a separate worker for each call. Leave the input unchanged until the promise resolves. The default runs the solver on the calling thread. Browser builds need a bundler that handles module workers and `new URL` assets.
 
-For example, use a worker to unwrap a larger geometry while the UI stays responsive.
+## Choose seams for painting
+
+Build from source to use these settings. The 0.1.0 package predates the artist controls.
+Both `unwrap` and `unwrapAndPack` accept them. This example favors fewer islands and discourages cuts on the side facing positive Z.
 
 ```js
-const atlas = await unwrap(geometry, { worker: true });
+const atlas = await unwrap(geometry, {
+  preset: "fewer-islands",
+  front: "z",
+  worker: true,
+});
 ```
+
+| Preset | Goal |
+| --- | --- |
+| `balanced` (default) | Keep the original foil settings. |
+| `fewer-islands` | Join small islands when the surface allows it. |
+| `low-stretch` | Reduce stretching where a texture follows a curved surface. |
+| `compact` | Use more of the texture square. |
+
+`front` points toward the viewer in local coordinates. It accepts `"x"`, `"-x"`, `"y"`, `"-y"`, `"z"` or `"-z"`. The default `"auto"` gives no axis priority.
+
+For matching halves, `symmetry: "x"` mirrors the layout across a plane through the center of the bounding box, perpendicular to X.
+The two halves occupy separate texture space. The mesh needs matching sides with edges along the plane.
+The other choices are `"y"`, `"z"` and `"off"` (default).
 
 ## Typed arrays
 
