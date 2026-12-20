@@ -14,7 +14,7 @@ struct RasterMask {
     height_cells: usize,
     words: Vec<u64>,
     word_stride: usize,
-    /// Non-zero `(row, word_col, word)` entries sorted with densest rows first for fast early-reject.
+    /// Non-zero `(row, word_col, word)` entries ordered for early collision rejection.
     non_zero_words: Vec<(usize, usize, u64)>,
     probe_x: usize,
     probe_y: usize,
@@ -856,7 +856,13 @@ fn rasterize_island_bitset(
         }
     }
 
-    row_counts.sort_unstable_by(|left, right| right.1.cmp(&left.1));
+    // A shallow collision often touches only the tip of a rotated island.
+    // Probe both extreme rows before scanning the dense interior.
+    if row_counts.len() > 2 {
+        let last = row_counts.len() - 1;
+        row_counts.swap(1, last);
+        row_counts[2..].sort_unstable_by(|left, right| right.1.cmp(&left.1));
+    }
     let mut non_zero_words = Vec::with_capacity(row_counts.len() * word_stride);
     for (row, _) in row_counts {
         let row_off = row * word_stride;
