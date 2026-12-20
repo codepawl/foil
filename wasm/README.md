@@ -1,20 +1,37 @@
-# @codepawl/foil
+# @codepawlhq/foil
 
-`foil` generates UVs, packs existing islands and optimizes existing UVs. The package includes WebAssembly and TypeScript declarations.
+`foil` unwraps a mesh into a square texture atlas. You can also repack existing islands or reduce area distortion inside them.
+The package includes WebAssembly and TypeScript declarations. You do not need a Rust toolchain.
+
+## Install
+
+For Three.js projects, install both packages. The adapter supports Three.js versions from `0.180.0` up to, but excluding, `1.0.0`.
+
+```sh
+npm install @codepawlhq/foil three
+```
+
+For TypeScript, install the matching version of `@types/three` as a development dependency.
+For [typed arrays](#typed-arrays) alone, omit `three` from the command.
 
 ## Three.js
 
 The adapter returns a new indexed `BufferGeometry`. It keeps the original `uv` channel and writes to `uv1` by default.
 
 ```js
-import { unwrap, pack, optimize } from "@codepawl/foil/three";
+import { BoxGeometry, Mesh } from "three";
+import { unwrap, pack, optimize } from "@codepawlhq/foil/three";
 
-const atlas = await unwrap(mesh.geometry, { resolution: 2048, marginPx: 4, worker: true });
-const packed = await pack(mesh.geometry, { sourceChannel: "uv", channel: "uv2" });
-const relaxed = await optimize(mesh.geometry, { sourceChannel: "uv", channel: "uv3" });
+const mesh = new Mesh(new BoxGeometry());
+mesh.geometry = await unwrap(mesh.geometry, { resolution: 2048, marginPx: 4 });
+console.log(mesh.geometry.hasAttribute("uv1")); // true
+
+// Keep a copy of each step in a separate channel.
+mesh.geometry = await optimize(mesh.geometry, { sourceChannel: "uv1", channel: "uv2" });
+mesh.geometry = await pack(mesh.geometry, { sourceChannel: "uv2", channel: "uv3" });
 ```
 
-Install `three` alongside this package for the adapter. TypeScript projects also need matching `@types/three` declarations.
+You can call each operation independently. By default, `pack` and `optimize` read `uv`.
 
 - `unwrap` chooses seams and packs the result. Pass `forcedSeams` as vertex index pairs or `faceGroups` as one polygon ID per triangle.
 - `pack` fits existing islands into one texture. It keeps their shapes.
@@ -29,12 +46,18 @@ Choose `uv`, `uv1`, `uv2` or `uv3` for either channel. If the output channel alr
 
 `worker: true` runs the solver in a separate worker for each call. Leave the input unchanged until the promise resolves. The default runs the solver on the calling thread. Browser builds need a bundler that handles module workers and `new URL` assets.
 
+For example, use a worker to unwrap a larger geometry while the UI stays responsive.
+
+```js
+const atlas = await unwrap(geometry, { worker: true });
+```
+
 ## Typed arrays
 
 The core entry point works without Three.js.
 
 ```js
-import { loadFoil } from "@codepawl/foil";
+import { loadFoil } from "@codepawlhq/foil";
 
 const foil = await loadFoil();
 const mesh = {

@@ -61,7 +61,7 @@ fn process(
 }
 
 #[pymodule]
-fn foil_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
+fn codepawl_foil_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(process, module)?)?;
     Ok(())
 }

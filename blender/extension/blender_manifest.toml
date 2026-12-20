@@ -8,4 +8,10 @@ type = "add-on"
 website = "https://github.com/codepawl/foil"
 tags = ["UV"]
 blender_version_min = "4.2.0"
-license = ["SPDX:MIT"]
+license = ["SPDX:GPL-3.0-or-later"]
+copyright = [
+    "2026 CodePawl",
+    "2019 The Crossbeam Project Developers",
+    "2010 The Rust Project Developers",
+    "2023-2026 PyO3 Project and Contributors",
+]

@@ -1,5 +1,5 @@
-import { loadFoil, type UvResult } from "@codepawl/foil";
-import { unwrap, optimize, pack } from "@codepawl/foil/three";
+import { loadFoil, type UvResult } from "@codepawlhq/foil";
+import { unwrap, optimize, pack } from "@codepawlhq/foil/three";
 import { PlaneGeometry, type BufferGeometry } from "three";
 
 const input = new PlaneGeometry();

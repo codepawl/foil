@@ -2,8 +2,10 @@
 import os
 from pathlib import Path
 import platform
+import shlex
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import tomllib
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -25,25 +27,48 @@ def archive_path():
     return TARGET / f"foil-{version}-{host_platform()}.zip"
 
 
+def build_wheel(directory):
+    environment = dict(os.environ, CARGO_TARGET_DIR=str(TARGET))
+    # Keep local usernames and build directories out of panic messages and debug paths.
+    flags = environment.get("CARGO_ENCODED_RUSTFLAGS", "").split("\x1f")
+    if flags == [""]:
+        flags = shlex.split(environment.get("RUSTFLAGS", ""), posix=sys.platform != "win32")
+    for path, label in ((ROOT.parent, "foil"), (Path.home(), "home")):
+        flags.append(f"--remap-path-prefix={path}={label}")
+    environment["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
+    subprocess.run(
+        ["maturin", "build", "--release", "--locked", "--out", directory],
+        cwd=ROOT, env=environment, check=True,
+    )
+    wheel, = Path(directory).glob("codepawl_foil_native-*-abi3-*.whl")
+    return wheel
+
+
+def add_sources(archive):
+    core = ROOT.parent / "crates" / "foil-core"
+    sources = [ROOT / "Cargo.lock", ROOT / "Cargo.toml", core / "Cargo.toml"]
+    for folder in (ROOT / "src", core / "src", core / "benches"):
+        sources.extend(sorted(folder.rglob("*.rs")))
+    for path in sources:
+        archive.write(path, "source/" + path.relative_to(ROOT.parent).as_posix())
+
+
 def build():
-    environment = dict(os.environ, PYO3_NO_PYTHON="1", CARGO_TARGET_DIR=str(TARGET))
-    if sys.platform == "darwin":
-        environment["RUSTFLAGS"] = (
-            environment.get("RUSTFLAGS", "") + " -C link-arg=-undefined -C link-arg=dynamic_lookup"
-        )
-    subprocess.run(["cargo", "build", "--locked", "--release"], cwd=ROOT, env=environment, check=True)
-    library = {
-        "win32": "foil_native.dll",
-        "darwin": "libfoil_native.dylib",
-        "linux": "libfoil_native.so",
-    }[sys.platform]
-    module = "foil_native.pyd" if sys.platform == "win32" else "foil_native.so"
     manifest = (EXTENSION / "blender_manifest.toml").read_text(encoding="utf-8")
-    with ZipFile(archive_path(), "w", ZIP_DEFLATED) as archive:
-        archive.writestr("blender_manifest.toml", manifest + f'\nplatforms = ["{host_platform()}"]\n')
-        archive.write(EXTENSION / "__init__.py", "__init__.py")
-        archive.write(ROOT.parent / "LICENSE", "LICENSE")
-        archive.write(TARGET / "release" / library, module)
+    with TemporaryDirectory() as directory:
+        wheel = build_wheel(directory)
+        version = tomllib.loads(manifest)["version"]
+        if wheel.name.split("-")[1] != version:
+            raise ValueError("Match the native wheel version to blender_manifest.toml")
+        manifest += f'\nplatforms = ["{host_platform()}"]\nwheels = ["./wheels/{wheel.name}"]\n'
+        with ZipFile(archive_path(), "w", ZIP_DEFLATED) as archive:
+            archive.writestr("blender_manifest.toml", manifest)
+            archive.write(EXTENSION / "__init__.py", "__init__.py")
+            archive.write(EXTENSION / "COPYING", "COPYING")
+            archive.write(ROOT.parent / "LICENSE", "source/LICENSE")
+            archive.write(ROOT / "THIRD_PARTY.txt", "THIRD_PARTY.txt")
+            archive.write(wheel, "wheels/" + wheel.name)
+            add_sources(archive)
     print(archive_path())
 
 

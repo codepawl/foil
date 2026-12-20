@@ -4,6 +4,8 @@
 
 `foil` runs in Blender, Three.js, Rust and the command line. The WebAssembly core has no JavaScript dependencies. [CodePawl](https://codepawl.com) makes it.
 
+[Install for Blender](#use-blender) | [Use with Three.js](#use-threejs) | [Use typed arrays](wasm/README.md#typed-arrays) | [Build the CLI](#use-the-command-line-tool)
+
 ![Seams and UV layout on the spot mesh, xatlas against foil](docs/qa/spot_compare.png)
 
 ## What it does
@@ -32,24 +34,37 @@ Optimization keeps island boundaries and tile offsets fixed. Both operations rej
 
 ## Use Blender
 
-1. [Build or install the extension](blender/README.md) for your platform.
-2. Select a mesh in Object Mode and open **Object > foil**.
-3. Choose an operation. Blender adds a UV map and keeps the original render map.
+1. Download the [extension ZIP for your platform](blender/README.md#install). Keep it zipped.
+2. In Blender 4.2 or later, open **Edit > Preferences > Get Extensions**.
+3. Choose **Install from Disk** from the top right menu and select the ZIP.
+4. Enable **foil** and select one mesh in Object Mode.
+5. In the 3D Viewport, choose **Object > foil > Unwrap with foil**.
+6. In the **UV Editing** workspace, enter Edit Mode and press **A** in the viewport to see the islands.
+
+The new map appears under **Object Data Properties > UV Maps**. Your original render map stays active.
+To work on an existing map, select it there first. [Pack or optimize it](blender/README.md#use-foil) to keep its seams.
 
 ## Use Three.js
 
-1. Build the WebAssembly module in [the WebAssembly section](#use-the-webassembly-module).
-2. Run `npm pack ./wasm` at the repository root.
-3. Install the tarball in your project with `npm install ./codepawl-foil-0.1.0.tgz three`.
+Install [foil](https://www.npmjs.com/package/@codepawlhq/foil) and Three.js in your project. The package includes WebAssembly and TypeScript declarations.
 
-```js
-import { unwrap } from "@codepawl/foil/three";
-
-mesh.geometry = await unwrap(mesh.geometry, { channel: "uv1", worker: true });
+```sh
+npm install @codepawlhq/foil three
 ```
 
-The [npm package](wasm/README.md) includes TypeScript declarations and the WASM binary.
-The adapter returns a new geometry and keeps the original UV channel.
+Run this example in an ES module to add a second UV map to a cube.
+
+```js
+import { BoxGeometry, Mesh } from "three";
+import { unwrap } from "@codepawlhq/foil/three";
+
+const mesh = new Mesh(new BoxGeometry());
+mesh.geometry = await unwrap(mesh.geometry, { resolution: 2048, marginPx: 4 });
+console.log(mesh.geometry.hasAttribute("uv1")); // true
+```
+
+The adapter returns a new geometry. It keeps `uv` for your original texture and writes the atlas to `uv1`.
+The [package guide](wasm/README.md) covers workers, other UV channels and existing islands.
 
 ## Use the command line tool
 
@@ -170,4 +185,5 @@ each triangle's share of UV area and its share of surface area. A uniform scale 
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+The Rust libraries, CLI and npm package use the [MIT license](LICENSE).
+The [Blender add-on](blender/extension/) uses [GPL version 3 or later](blender/extension/COPYING).
