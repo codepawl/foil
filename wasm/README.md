@@ -48,7 +48,8 @@ Choose `uv`, `uv1`, `uv2` or `uv3` for either channel. If the output channel alr
 
 ## Choose seams for painting
 
-`unwrap` and `unwrapAndPack` accept the same settings. This example favors fewer islands and discourages cuts on the side facing positive Z.
+Build from source to use these settings. The 0.1.0 package predates the artist controls.
+Both `unwrap` and `unwrapAndPack` accept them. This example favors fewer islands and discourages cuts on the side facing positive Z.
 
 ```js
 const atlas = await unwrap(geometry, {

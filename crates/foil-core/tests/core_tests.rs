@@ -416,6 +416,39 @@ fn torus_mesh(major_steps: usize, minor_steps: usize) -> MeshInput {
     }
 }
 
+#[test]
+fn artist_presets_on_curved_meshes() {
+    use foil_core::{unwrap_with_options, ArtistOptions};
+    let mesh = torus_mesh(32, 16);
+    let run = |preset, front| {
+        let options = ArtistOptions::from_names(preset, "off", front).unwrap();
+        let (map, stats) = unwrap_with_options(&mesh, &UnwrapConfig::default(), &options).unwrap();
+        let mut stretch = 0.0;
+        for (face, indices) in mesh.faces.iter().zip(&map.face_uvs) {
+            let mut ratios = [0.0; 3];
+            for i in 0..3 {
+                let j = (i + 1) % 3;
+                let a = mesh.positions[face[i]];
+                let b = mesh.positions[face[j]];
+                let uv_a = map.uvs[indices[i]];
+                let uv_b = map.uvs[indices[j]];
+                let len = (a[0] - b[0]).hypot(a[1] - b[1]).hypot(a[2] - b[2]);
+                ratios[i] = (uv_a[0] - uv_b[0]).hypot(uv_a[1] - uv_b[1]) / len;
+            }
+            ratios.sort_by(f64::total_cmp);
+            stretch += ratios[2] / ratios[0];
+        }
+        (map, stats, stretch)
+    };
+    let (balanced, base, stretch) = run("balanced", "auto");
+    let (_, compact, _) = run("compact", "auto");
+    let (_, _, low) = run("low-stretch", "auto");
+    let (view, _, _) = run("balanced", "z");
+    assert!(compact.pack_scale >= base.pack_scale);
+    assert!(low < stretch, "stretch {low} vs {stretch}");
+    assert_ne!(view.face_uvs, balanced.face_uvs);
+}
+
 fn scaled_and_moved(mesh: &MeshInput, factor: f64, offset: f64) -> MeshInput {
     let mut moved = mesh.clone();
     for position in &mut moved.positions {
