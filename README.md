@@ -320,6 +320,23 @@ each triangle's share of UV area and its share of surface area. A uniform scale 
 | `results/` | One JSON report for each release and for the `xatlas` baseline. |
 | `decisions.tsv` | A log of each optimization that we kept or reverted. |
 
+<!-- CODEPAWL-SPONSORS:START -->
+## Sponsors
+
+CodePawl open-source tools and datasets stay free under permissive licenses. Sponsors fund GPU compute, hardware testing, and engineering time across GitHub, Hugging Face, and web.
+
+<p align="center">
+  <a href="https://codepawl.com/sponsorship-deck.pdf">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codepawl/.github/main/sponsors/ecosystem-sponsors-dark.svg">
+      <img alt="CodePawl Ecosystem Sponsors" src="https://raw.githubusercontent.com/codepawl/.github/main/sponsors/ecosystem-sponsors.svg" width="840">
+    </picture>
+  </a>
+</p>
+
+Company sponsorships start at $100/month across all active CodePawl repos and 30 Hugging Face datasets. [View the sponsorship deck (PDF)](https://codepawl.com/sponsorship-deck.pdf) or [sponsor on GitHub](https://github.com/sponsors/codepawl).
+<!-- CODEPAWL-SPONSORS:END -->
+
 ## License
 
 The Rust libraries, CLI and npm package use the [MIT license](LICENSE).
