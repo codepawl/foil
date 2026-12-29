@@ -110,6 +110,9 @@ fn main() {
             let _ = fs::create_dir_all(parent);
         }
         let json_text = serde_json::to_string_pretty(&stats).unwrap();
-        let _ = fs::write(&s_path, json_text);
+        fs::write(&s_path, json_text).unwrap_or_else(|err| {
+            eprintln!("Failed to write {}: {err}", s_path.display());
+            std::process::exit(1);
+        });
     }
 }
